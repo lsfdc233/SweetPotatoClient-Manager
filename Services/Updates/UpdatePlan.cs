@@ -30,6 +30,7 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
             _status = value;
             PropertyChanged?.Invoke(this, new(nameof(Status)));
             PropertyChanged?.Invoke(this, new(nameof(VersionText)));
+            PropertyChanged?.Invoke(this, new(nameof(CompactVersion)));
             PropertyChanged?.Invoke(this, new(nameof(CanCheck)));
             PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
         }
@@ -42,6 +43,15 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
         set => _info = value;
     }
     public string Title => Info.Title;
+    public UpdateItem? Counterpart { get; internal set; }
+    public string Transition => Counterpart == null ? VersionText :
+        Kind == Change.Add ? $"{Counterpart.Info.Version} → {Info.Version}" : $"{Info.Version} → {Counterpart.Info.Version}";
+    public string CompactVersion => string.Join("  ·  ", new[] { VersionText, NeedsBytes || Cached ? Amount : "" }
+        .Where(x => x.Length != 0));
+    public string FileAction => $"{Action}  {Name}";
+    public string SingleLabel => "仅" + Action + "此项";
+    public string SelectionKey => $"{Kind}|{Before}|{Local?.Blob}|{After}|{Desired?.Blob}";
+    public bool Cached { get; internal set; }
     public string VersionText => Info.Version + (!Planner.Disabled(Name) ? "" :
         Kind == Change.Add && Status != "已完成" ? "   ·   新增后禁用" : "   ·   已禁用");
     public string Initial => Title.Length == 0 ? "?" : System.Globalization.StringInfo.GetNextTextElement(Title);
@@ -50,7 +60,8 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
     public string Category => Planner.Mod(Name) ? "Mod" :
         Name.StartsWith("config/", StringComparison.OrdinalIgnoreCase) || Name == "options.txt" ? "配置" :
         Name.StartsWith("kubejs/", StringComparison.OrdinalIgnoreCase) ? "脚本" : "资源";
-    public string StateLabel => Status.Length > 0 ? Status : Ignore != "" ? "已忽略" :
+    public string StateLabel => Status == "下载" && Percent > 0 ? $"下载 {Percent:0}%" :
+        Status.Length > 0 ? Status : Ignore != "" ? Ignore == "*" ? "持续忽略" : "本次忽略" :
         !Selectable ? Action : Selected ? "待" + Action : Personal ? "默认保留" : Review ? "待确认" : "未选择";
     private double _percent;
     public double Percent
@@ -60,6 +71,7 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
         {
             _percent = value;
             PropertyChanged?.Invoke(this, new(nameof(Percent)));
+            PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
             PropertyChanged?.Invoke(this, new(nameof(ProgressHeight)));
         }
     }
@@ -71,7 +83,8 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
     public string Description => (PairHint.Length == 0 ? "" : PairHint + "  ·  ") +
         (Before != null && After != null && Before != After ? $"{Before} → {After} · " : "") +
         Reason + (Managed?.Group is { } group ? $" · {group}" : "");
-    public string Amount => !NeedsBytes ? "本地" : Desired?.Size is long bytes ? SizeText(bytes) : "大小待定";
+    public string Amount => Cached ? (Desired?.Size is long size ? $"{SizeText(size)} · 已缓存" : "已缓存") :
+        !NeedsBytes ? "本地" : Desired?.Size is long bytes ? SizeText(bytes) : "大小待定";
     public static string SizeText(long bytes) => bytes >= 1048576 ? $"{bytes / 1048576d:0.##} MB" :
         bytes >= 1024 ? $"{bytes / 1024d:0.#} KB" : $"{bytes} B";
 
@@ -105,10 +118,15 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
         }
     }
+    public UpdateItem ConfirmationItem() => new()
+    {
+        Kind = Kind, Before = Before, After = After, OldKey = OldKey, Info = Info,
+        Local = Local, Desired = Desired, Selected = true, Cached = Cached, Status = "将" + Action
+    };
     public bool CanCheck => Selectable && Ignore == "" && Status != "已完成";
     public bool Selectable => Kind != Change.Unavailable;
     public bool Default => Selectable && !Review;
-    public bool NeedsBytes => Desired != null && Desired.Blob != Local?.Blob;
+    public bool NeedsBytes => !Cached && Selectable && Desired != null && Desired.Blob != Local?.Blob;
     public string Name => Kind == Change.Disable ? Before! : After ?? Before ?? OldKey!;
     public string RuleKey => (Managed?.Id ?? (OldKey ?? Name)) + "|" +
         (Kind is Change.Disable or Change.Remove ? "remove" : "install");
@@ -143,15 +161,45 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
     public List<GitNote> Overview { get; } = [];
     public string Note { get; set; } = "";
     public bool IsRelease => Mode is PlanMode.Update or PlanMode.Repair;
-    public IEnumerable<UpdateItem> Selected => Items.Where(x => x.Selected && x.CanCheck);
+    internal Dictionary<string, Artifact>? ReleaseFiles { get; set; }
+    internal HistoryEntry? SnapshotEntry { get; set; }
+    private HashSet<UpdateItem>? _scope;
+    public IEnumerable<UpdateItem> Selected => Items.Where(x => x.CanCheck && (_scope?.Contains(x) ?? x.Selected));
+
+    // A confirmation freezes its own membership without toggling the list or losing hidden choices.
+    public UpdatePlan ForSelection(IEnumerable<UpdateItem> items)
+    {
+        var copy = (UpdatePlan)MemberwiseClone();
+        copy._scope = items.Where(x => x.CanCheck).ToHashSet();
+        return copy;
+    }
+
+    public void CarryChoices(UpdatePlan previous)
+    {
+        var choices = previous.Items.ToDictionary(x => x.SelectionKey);
+        foreach (var row in Items)
+        {
+            if (!choices.TryGetValue(row.SelectionKey, out var old) || old.Ignore != row.Ignore) continue;
+            // Removing an obstruction must not re-select a previously declined add.
+            // A newly detected risk needs a fresh decision even when the row was checked.
+            row.Selected = row.CanCheck && old.Selected && (!row.Review || old.Review) &&
+                (!row.Personal || old.Personal);
+        }
+    }
+
+    public void ResetChoices()
+    {
+        foreach (var row in Items) row.Selected = row.CanCheck && row.Default;
+    }
 
     public static string Describe(IEnumerable<UpdateItem> rows) => string.Join(" · ",
         rows.GroupBy(x => x.Action).Select(g => $"{g.Key} {g.Count()}"));
 
     public string Risk()
     {
-        var warnings = Selected.Where(x => x.Kind == Change.Add && !Planner.Disabled(x.Name))
-            .SelectMany(x => x.Similar.Where(y => !y.Selected).Select(y => $"{x.Name} 与 {y.Name}"))
+        var chosen = Selected.ToHashSet();
+        var warnings = chosen.Where(x => x.Kind == Change.Add && !Planner.Disabled(x.Name))
+            .SelectMany(x => x.Similar.Where(y => !chosen.Contains(y)).Select(y => $"{x.Name} 与 {y.Name}"))
             .ToArray();
         return warnings.Length == 0 ? "" : $"可能重复加载（{warnings.Length} 组） " +
             string.Join("、", warnings.Take(3)) + "。请核对是否需要同时禁用旧版。";
@@ -165,7 +213,7 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
         if (risk.Length > 0) lines.Add(risk);
         if (chosen.Any(x => x.Kind == Change.Disable))
             lines.Add("禁用会将原件保留在历史中，可单独恢复。");
-        lines.Add("以下包括筛选隐藏的勾选项。请确认游戏已退出。");
+        lines.Add("请确认游戏已退出。");
         lines.Add("");
         lines.AddRange(chosen.Select(x => $"{x.Action}    {x.Name}"));
         return string.Join(Environment.NewLine, lines);
@@ -195,7 +243,7 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
         foreach (var item in chosen)
         {
             if (item.Managed?.Group is { Length: > 0 } group &&
-                Items.Any(x => x.Managed?.Group == group && !x.Selected))
+                Items.Any(x => x.Managed?.Group == group && !chosen.Contains(x)))
                 return $"请同时选择「{group}」组的全部变更，或取消该组";
             if (item.After == null || Planner.Disabled(item.After)) continue;
             foreach (var id in item.Managed?.Requires ?? [])

@@ -13,6 +13,8 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
             ct.ThrowIfCancellationRequested();
             var artifact = item.Desired ?? item.Local;
             var info = FromName(item.Name, artifact);
+            if (item.Desired != null && item.Desired.Blob != item.Local?.Blob)
+                item.Cached = UpdateStore.Verified(store.ObjectPath(item.Desired.Blob), item.Desired);
             if (Planner.Mod(item.Name) && artifact != null)
             {
                 var path = item.Before != null && item.Local?.Blob == artifact.Blob
@@ -28,6 +30,12 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
                 }
             }
             item.Info = info;
+        }
+        foreach (var item in plan.Items.Where(x => x.Kind == Change.Add && x.Counterpart != null))
+        {
+            var prior = item.Counterpart!.Info;
+            item.Info = item.Info with { Icon = item.Info.Icon ?? prior.Icon,
+                Title = item.Desired?.DisplayName ?? prior.Title };
         }
     }
 

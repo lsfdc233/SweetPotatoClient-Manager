@@ -1,6 +1,6 @@
 namespace SweetPotatoManager.Services.Updates;
 
-public sealed record HistoryEntry(string Path, string Title, int Missing, int Remote)
+public sealed record HistoryEntry(string Path, string Title, int Missing, int Remote, string? OnlyPath = null)
 {
     public override string ToString() => Title + (Missing > 0 ? $" · 缺少 {Missing} 个原件" :
         Remote > 0 ? $" · {Remote} 项可能需要下载" : " · 可本地恢复");
@@ -8,7 +8,7 @@ public sealed record HistoryEntry(string Path, string Title, int Missing, int Re
 
 public sealed partial class UpdateEngine
 {
-    public IReadOnlyList<HistoryEntry> History()
+    public IReadOnlyList<HistoryEntry> History(string? onlyPath = null)
     {
         using var lease = _store.Lock();
         _store.Recover();
@@ -16,31 +16,40 @@ public sealed partial class UpdateEngine
         foreach (var file in _store.Snapshots())
         {
             var snapshot = UpdateStore.Load<Snapshot>(file);
+            if (onlyPath != null && !snapshot.Files.Keys.Contains(onlyPath, Paths)) continue;
             int missing = 0, remote = 0;
             foreach (var (path, item) in snapshot.Files)
             {
+                if (onlyPath != null && !Paths.Equals(onlyPath, path)) continue;
                 if (item == null || File.Exists(_store.ObjectPath(item.Blob)) || File.Exists(_store.Resolve(path))) continue;
                 if (UpdateStore.IsOid(item.Commit)) remote++;
                 else missing++;
             }
-            list.Add(new(file, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · {snapshot.Name} · {snapshot.Files.Count} 项",
-                missing, remote));
+            var label = onlyPath == null ? $"{snapshot.Files.Count} 项" :
+                snapshot.Files.First(x => Paths.Equals(x.Key, onlyPath)).Value is { } saved
+                    ? $"{ComponentDetails.FromName(onlyPath, saved).Version} · {saved.Blob[..8]}" : "未安装";
+            list.Add(new(file, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · {snapshot.Name} · {label}",
+                missing, remote, onlyPath));
         }
         return list;
     }
 
-    public IReadOnlyList<string> HistoryFor(string path)
+    private IEnumerable<string> ConfigPaths(bool options, bool configs, bool shaders)
+    {
+        if (options && File.Exists(_store.Resolve("options.txt"))) yield return "options.txt";
+        if (configs) foreach (var file in _store.Enumerate("config")) yield return file;
+        if (shaders) foreach (var file in _store.Enumerate("shaderpacks"))
+            if (file.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) yield return file;
+    }
+
+    public (int Count, long Bytes)[] BackupSizes()
     {
         using var lease = _store.Lock();
-        var result = new List<string>();
-        foreach (var entry in _store.Snapshots())
+        return Enumerable.Range(0, 3).Select(i =>
         {
-            var snapshot = UpdateStore.Load<Snapshot>(entry);
-            if (!snapshot.Files.TryGetValue(path, out var file)) continue;
-            result.Add($"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm} · {snapshot.Name} · {file?.Blob[..8] ?? "未安装"}");
-            if (result.Count == 8) break;
-        }
-        return result;
+            var files = ConfigPaths(i == 0, i == 1, i == 2).ToArray();
+            return (files.Length, files.Sum(path => new FileInfo(_store.Resolve(path)).Length));
+        }).ToArray();
     }
 
     public int Backup(bool options, bool configs, bool shaders, Action<Transfer> report, CancellationToken ct)
@@ -48,10 +57,7 @@ public sealed partial class UpdateEngine
         using var lease = _store.Lock();
         _store.Recover();
         var state = _store.Current();
-        var paths = new HashSet<string>(Paths);
-        if (options) paths.Add("options.txt");
-        if (configs) paths.UnionWith(_store.Enumerate("config"));
-        if (shaders) paths.UnionWith(_store.Enumerate("shaderpacks").Where(x => x.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)));
+        var paths = ConfigPaths(options, configs, shaders).ToHashSet(Paths);
         var files = new Dictionary<string, Artifact?>(Paths);
         foreach (var path in paths)
         {
@@ -73,11 +79,12 @@ public sealed partial class UpdateEngine
         _store.Recover();
         var snapshot = UpdateStore.Load<Snapshot>(entry.Path);
         var state = _store.Current();
-        var plan = new UpdatePlan(_store.Root, state, snapshot.Applied,
-            snapshot.IncludesMods || snapshot.Files.Keys.Any(Planner.Mod) ? PlanMode.History : PlanMode.Config);
-        var files = new Dictionary<string, Artifact?>(snapshot.Files, Paths);
+        var files = snapshot.Files.Where(x => entry.OnlyPath == null || Paths.Equals(entry.OnlyPath, x.Key)).ToDictionary(Paths);
+        if (entry.OnlyPath != null && files.Count == 0) throw new InvalidDataException("备份中没有此文件");
+        var plan = new UpdatePlan(_store.Root, state, entry.OnlyPath == null ? snapshot.Applied : state.Applied,
+            snapshot.IncludesMods || files.Keys.Any(Planner.Mod) ? PlanMode.History : PlanMode.Config) { SnapshotEntry = entry };
         var inventory = plan.Mode == PlanMode.History ? ScanMods(state, report, ct) : new(Paths);
-        if (snapshot.IncludesMods)
+        if (snapshot.IncludesMods && entry.OnlyPath == null)
             foreach (var path in inventory.Keys) files.TryAdd(path, null);
 
         plan.Inventory = inventory;
@@ -91,6 +98,7 @@ public sealed partial class UpdateEngine
             var actual = _store.Read(path);
             if (desired != null && actual == null && Planner.Mod(path) &&
                 inventory.TryGetValue(Planner.Alternate(path), out var alt) &&
+                (entry.OnlyPath == null || alt.Blob == desired.Blob) &&
                 files.GetValueOrDefault(Planner.Alternate(path)) == null)
             {
                 sourcePath = Planner.Alternate(path);
@@ -109,7 +117,8 @@ public sealed partial class UpdateEngine
             if (managed == null && Planner.Mod(path) && desired != null)
                 managed = snapshot.Managed.GetValueOrDefault(Planner.Alternate(path));
             var oldKey = state.Files.ContainsKey(sourcePath) ? sourcePath :
-                Planner.Mod(path) && state.Files.ContainsKey(Planner.Alternate(sourcePath)) ? Planner.Alternate(sourcePath) : null;
+                Planner.Mod(path) && !inventory.ContainsKey(Planner.Alternate(sourcePath)) &&
+                state.Files.ContainsKey(Planner.Alternate(sourcePath)) ? Planner.Alternate(sourcePath) : null;
             var extra = snapshot.IncludesMods && desired == null;
             plan.Items.Add(new()
             {
@@ -122,7 +131,7 @@ public sealed partial class UpdateEngine
                     desired == null ? "移入历史以恢复原状" : "将先备份当前版本"
             });
         }
-        plan.Note = entry.Title + "。缺失原件无法恢复，额外安装的 Mod 默认保留。";
+        plan.Note = entry.Title + (entry.OnlyPath == null ? "" : " · 仅此文件 " + entry.OnlyPath);
         ComponentDetails.Load(plan, _store, ct);
         return plan;
     }

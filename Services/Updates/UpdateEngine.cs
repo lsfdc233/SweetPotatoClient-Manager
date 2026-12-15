@@ -24,15 +24,7 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
             var old = state.Applied == target ? remote : await source.TreeAsync(state.Applied, ct);
             state.Files = new(old, Paths);
         }
-        var mods = ScanMods(state, report, ct);
-        Artifact? Read(string path)
-        {
-            ct.ThrowIfCancellationRequested();
-            return Planner.Mod(path) ? mods.GetValueOrDefault(path) : _store.Read(path);
-        }
-        report(new("比对本地与上游", 0, 0));
-        var plan = Planner.Build(_store.Root, state, target, remote, mods, Read,
-            repair ? new(Paths) : _store.Preferences(), repair);
+        var plan = Compare(state, target, remote, repair, report, ct);
         plan.Note = repair ? "全量校验已完成。仅替换勾选的差异，保留个人文件。" :
             "已扫描 Mod 及上游变更的配套文件。未声明的依赖需自行确认。";
         if (!plan.NewRelease && state.Notes.Count > 0)
@@ -50,6 +42,40 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
             }
         }
         ComponentDetails.Load(plan, _store, ct);
+        return plan;
+    }
+
+    private UpdatePlan Compare(Installation state, string target, Dictionary<string, Artifact> remote, bool repair,
+        Action<Transfer> report, CancellationToken ct)
+    {
+        var mods = ScanMods(state, report, ct);
+        Artifact? Read(string path)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Planner.Mod(path) ? mods.GetValueOrDefault(path) : _store.Read(path);
+        }
+        report(new("比对本地与上游", 0, 0));
+        return Planner.Build(_store.Root, state, target, remote, mods, Read,
+            repair ? new(Paths) : _store.Preferences(), repair);
+    }
+
+    // Continue the same publication offline. Only an explicit check changes the target.
+    public UpdatePlan Refresh(UpdatePlan prior, Action<Transfer> report, CancellationToken ct)
+    {
+        if (!Paths.Equals(prior.Root, _store.Root)) throw new InvalidOperationException("实例已变更，请重新检查");
+        UpdatePlan plan;
+        if (prior.SnapshotEntry != null) plan = PreviewHistory(prior.SnapshotEntry, report, ct);
+        else
+        {
+            using var lease = _store.Lock();
+            _store.Recover();
+            var files = prior.ReleaseFiles ?? throw new InvalidOperationException("缺少发布清单，请重新检查");
+            plan = Compare(_store.Current(), prior.Target, files, prior.Mode == PlanMode.Repair, report, ct);
+            plan.Note = prior.Note;
+            GitNote.Assign(plan, prior.Notes);
+            ComponentDetails.Load(plan, _store, ct);
+        }
+        plan.CarryChoices(prior);
         return plan;
     }
 
@@ -80,7 +106,22 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         _store.Remember(plan);
     }
 
-    public async Task ApplyAsync(UpdatePlan plan, Action<Transfer> report, CancellationToken ct)
+    public Dictionary<string, string> Rules()
+    {
+        using var lease = _store.Lock();
+        return _store.Preferences();
+    }
+
+    public void SetRule(string key, string value)
+    {
+        using var lease = _store.Lock();
+        var rules = _store.Preferences();
+        if (value == "") rules.Remove(key);
+        else rules[key] = value;
+        _store.SavePreferences(rules);
+    }
+
+    public async Task<HistoryEntry> ApplyAsync(UpdatePlan plan, Action<Transfer> report, CancellationToken ct)
     {
         using var lease = _store.Lock();
         _store.Recover();
@@ -94,7 +135,7 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         var next = new Installation
         {
             Applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target,
-            Notes = plan.IsRelease ? plan.Notes : plan.Mode == PlanMode.Config ? current.Notes : [],
+            Notes = plan.IsRelease ? plan.Notes : plan.Mode == PlanMode.Config || plan.SnapshotEntry?.OnlyPath != null ? current.Notes : [],
             Files = new(plan.Baseline.Files, Paths)
         };
         foreach (var (key, file) in plan.Matched) next.Files[key] = file;
@@ -154,10 +195,12 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         // Cancellation ends at the commit boundary. A failed write rolls back the entire selection.
         var managed = plan.Baseline.Files.Where(x => before.ContainsKey(x.Key) ||
             (Planner.Mod(x.Key) && before.ContainsKey(Planner.Alternate(x.Key)))).ToDictionary(Paths);
-        _store.Record(new Snapshot("应用前备份", DateTimeOffset.Now, false, plan.Baseline.Applied, before, managed));
+        var snapshot = new Snapshot("应用前备份", DateTimeOffset.Now, false, plan.Baseline.Applied, before, managed);
+        var backup = _store.Record(snapshot);
         report(new("应用", 0, steps.Count));
         _store.Commit(next, steps, (i, path) => report(new("应用", i, steps.Count, path)));
         report(new("已完成", rows.Length, rows.Length));
+        return new(backup, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · 应用前备份 · {before.Count} 项", 0, 0);
     }
 
     private async Task StageAsync(UpdateItem[] rows, Action<Transfer> report, CancellationToken ct)

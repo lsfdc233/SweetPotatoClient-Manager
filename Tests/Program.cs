@@ -96,6 +96,13 @@ try
     await Apply(p);
     Check(remote.Requests.SequenceEqual(["mods/a.jar"]) && store.ReadApplied() == b &&
         File.ReadAllText(store.Resolve("mods/b.jar")) == "v1b", "partial application");
+    var continued = engine.Refresh(p, _ => { }, default);
+    Check(continued.Target == b && !continued.NewRelease && continued.Items.All(x => x.Name != "mods/a.jar") &&
+        continued.Selected.Count() == 0 && continued.Items.Single(x => x.Name == "mods/new.jar").HasNotes,
+        "partial refresh stays pinned, preserves cleared choices and original Git notes");
+    continued.ResetChoices();
+    Check(continued.Selected.Any() && !continued.Selected.Any(x => x.Personal || x.Review || x.Ignore != ""),
+        "reset respects personal files, review and ignore rules");
     var restore = engine.History().First(x => x.Title.Contains("应用前"));
     var previousQueries = remote.NoteQueries;
     p = await Scan();
@@ -110,9 +117,19 @@ try
     var undo = engine.PreviewHistory(restore, _ => {}, default);
     await Apply(undo);
     Check(File.ReadAllText(store.Resolve("mods/a.jar")) == "v1", "history original");
+    var sizes = engine.BackupSizes();
+    Check(sizes.SequenceEqual([(1, 6L), (1, 5L), (0, 0L)]), "configuration estimate matches files and bytes");
     engine.Backup(true, true, false, _ => {}, default);
     var config = engine.History().First(x => x.Title.Contains("配置备份"));
     Put("options.txt", "new", false);
+    Put("config/game.toml", "local", false);
+    var oneConfig = engine.History("options.txt").First(x => x.Title.Contains("配置备份"));
+    var scopedRestore = engine.PreviewHistory(oneConfig, _ => {}, default);
+    Check(scopedRestore.Items.Single().Name == "options.txt" && scopedRestore.Selected.Single().Cached &&
+        !scopedRestore.Selected.Single().NeedsBytes, "file history excludes other config changes and uses verified cache");
+    await Apply(scopedRestore);
+    Check(File.ReadAllText(store.Resolve("config/game.toml")) == "local" &&
+        !engine.Refresh(scopedRestore, _ => { }, default).Items.Any(), "continue scoped restore without touching siblings");
     await Apply(engine.PreviewHistory(config, _ => {}, default));
     Check(File.ReadAllText(store.Resolve("options.txt")) == "custom", "configuration restore");
     File.Delete(store.Resolve("mods/user.jar"));
@@ -237,6 +254,16 @@ try
     engine.SaveRules(p);
     p = await Scan();
     var add = Find("Foo-2.0.jar", Change.Add);
+    var beforeScope = p.Selected.ToArray();
+    var single = p.ForSelection([Find("me.jar", Change.Disable)]);
+    Check(single.Selected.Single().Personal && p.Selected.SequenceEqual(beforeScope) &&
+        single.Selected.Single().ConfirmationItem().StateLabel == "将禁用", "single confirmation does not change global checks");
+    var hidden = p.ForSelection([Find("exact.jar", Change.Add)]);
+    Check(hidden.ValidateSelection()?.Contains("占用") == true && p.ValidateSelection() == null,
+        "single path check ignores selected disable outside scope");
+    var scopedAdd = p.ForSelection([add]);
+    Check(scopedAdd.Risk().Contains("2 组") && !scopedAdd.Selected.Any(x => x.Kind == Change.Disable),
+        "scope risk includes unchecked and globally selected old versions");
     Check(add.Similar.Count == 2 && p.Items[p.Items.IndexOf(add)+1].Kind == Change.Disable,
         "ambiguous similar names are adjacent suggestions");
     Only(add);
@@ -307,6 +334,48 @@ try
     Check(Find("meta.jar", Change.Disable).Info is { Title:"Readable Name", Version:"3.0.2", Icon.Length:3 },
         "local NeoForge title version and logo");
     var previous = store.Read("mods/me.jar")!;
+    var oldName = "mods/First-1.0.jar";
+    var newName = "mods/Renamed-2.0.jar";
+    var originalMod = new Artifact(a, oldName, Id: "sample");
+    var newMod = new Artifact(b, newName, Id: "sample");
+    var oldInstall = new Installation { Applied = a, Files = { [oldName] = originalMod } };
+    UpdatePlan ById(Artifact currentMod, bool ambiguous = false)
+    {
+        var files = new Dictionary<string, Artifact> { [newName] = newMod };
+        if (ambiguous) files["mods/Other.jar"] = newMod with { SourcePath = "mods/Other.jar", Blob = new string('c', 40) };
+        return Planner.Build(root, oldInstall, b, files, new() { [oldName] = currentMod }, _ => null, new(), false);
+    }
+    var paired = ById(originalMod);
+    var added = paired.Items.Single(x => x.Kind == Change.Add);
+    Check(added.Counterpart?.Name == oldName && added.Transition == "1.0 → 2.0" && added.PairHint == "" &&
+        paired.ForSelection([added]).Risk().Contains("重复加载") && paired.ForSelection([added]).ValidateSelection() == null &&
+        paired.Risk() == "", "unique ID with verified prior blob pairs without forced selection");
+    Check(ById(originalMod, true).Items.All(x => x.Counterpart == null) &&
+        ById(originalMod with { Blob = new string('d', 40) }).Items.All(x => x.Counterpart == null),
+        "ambiguous IDs and modified player files never auto-pair");
+    var previouslyBlocked = new UpdatePlan(root, oldInstall, b, PlanMode.Update);
+    previouslyBlocked.Items.Add(new() { Kind = Change.Add, After = newName, Desired = newMod, Review = true });
+    paired.CarryChoices(previouslyBlocked);
+    Check(!added.Selected, "unblocking a path does not reselect a declined add");
+    paired.ResetChoices();
+    previouslyBlocked.CarryChoices(paired);
+    Check(!previouslyBlocked.Items.Single().Selected, "new review requirement clears an earlier check");
+    var grouped = new UpdatePlan(root, oldInstall, b, PlanMode.Update);
+    foreach (var name in new[] { "a", "b" })
+        grouped.Items.Add(new() { Kind = Change.Add, Selected = true, After = name, Managed = newMod with { Group = "bundle" } });
+    Check(grouped.ValidateSelection() == null && grouped.ForSelection([grouped.Items[0]]).ValidateSelection()?.Contains("bundle") == true,
+        "declared groups validate the confirmed scope only");
+    engine.SetRule("absent|install", "*");
+    engine.SetRule("other|remove", a);
+    engine.SetRule("absent|install", "");
+    Check(!engine.Rules().ContainsKey("absent|install") && engine.Rules()["other|remove"] == a,
+        "manage inactive ignore rules without losing unrelated choices");
+    var inventoryEntry = engine.History("mods/me.jar").First(x => x.Title.Contains("本地清单"));
+    Put("mods/further.jar", "unrelated", false);
+    var singlePreview = engine.PreviewHistory(inventoryEntry, _ => { }, default);
+    Check(singlePreview.Items.All(x => x.Name == "mods/me.jar") && singlePreview.Target == store.Current().Applied,
+        "one-file history never disables unrelated extras or rewinds release");
+
     store.Preserve("mods/me.jar", previous);
     Put("mods/me.jar", "after write", false);
     Put("mods/concurrent.jar", "external", false);

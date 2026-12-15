@@ -18,7 +18,7 @@ public static class Planner
         Dictionary<string, Artifact> remote, Dictionary<string, Artifact> mods,
         Func<string, Artifact?> read, Dictionary<string, string> rules, bool repair)
     {
-        var plan = new UpdatePlan(root, state, target, repair ? PlanMode.Repair : PlanMode.Update) { Inventory = mods };
+        var plan = new UpdatePlan(root, state, target, repair ? PlanMode.Repair : PlanMode.Update) { Inventory = mods, ReleaseFiles = remote };
         PlanMods(plan, remote);
         PlanOtherFiles(plan, remote, read, repair);
         foreach (var row in plan.Items)
@@ -107,7 +107,7 @@ public static class Planner
             });
         }
 
-        ModPairing.Arrange(plan.Items, additions, disables);
+        ModPairing.Arrange(plan, additions, disables);
     }
 
     private static void PlanOtherFiles(UpdatePlan plan, Dictionary<string, Artifact> remote,

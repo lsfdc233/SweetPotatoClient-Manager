@@ -148,13 +148,19 @@ public sealed class UpdateStore
             if (row.Ignore == "") rules.Remove(row.RuleKey);
             else rules[row.RuleKey] = row.Ignore;
         }
-        Save(Rules, rules);
+        SavePreferences(rules);
     }
+
+    internal void SavePreferences(Dictionary<string, string> rules) => Save(Rules, rules);
 
     public IEnumerable<string> Snapshots() => Directory.Exists(History)
         ? Directory.EnumerateFiles(History, "*.json").OrderDescending() : [];
-    public void Record(Snapshot entry) =>
-        Save(Path.Combine(History, $"{entry.Time.UtcTicks}-{Guid.NewGuid():N}.json"), entry);
+    public string Record(Snapshot entry)
+    {
+        var path = Path.Combine(History, $"{entry.Time.UtcTicks}-{Guid.NewGuid():N}.json");
+        Save(path, entry);
+        return path;
+    }
 
     public void Inventory(Snapshot snapshot)
     {

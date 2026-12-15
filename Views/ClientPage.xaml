@@ -46,75 +46,138 @@
                 </Grid>
             </Border>
         </DataTemplate>
+        <DataTemplate x:Key="Identity">
+            <Grid ColumnSpacing="10" MinHeight="44">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="44"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Width="44" Height="44" CornerRadius="5" Background="{ThemeResource LayerFillColorAltBrush}"
+                        BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                    <Grid>
+                        <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   FontSize="20" FontWeight="SemiBold"/>
+                        <Image DataContextChanged="IconChanged" Stretch="Uniform" AutomationProperties.Name="{Binding Title}"/>
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="{Binding CompactVersion}" MaxLines="2"
+                               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding CompactVersion}"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="SummaryRow">
+            <Grid ColumnSpacing="12" Padding="0,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ContentControl HorizontalContentAlignment="Stretch" Content="{Binding Mode=OneWay}" ContentTemplate="{StaticResource Identity}"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" MaxWidth="104">
+                    <TextBlock Text="{Binding Action}" HorizontalAlignment="Right"/>
+                    <TextBlock Text="{Binding StateLabel}" Style="{StaticResource Hint}" HorizontalAlignment="Right"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="InlineNotes">
+            <StackPanel Spacing="4" Margin="0,4,8,3" Visibility="{Binding HasNotes, Converter={StaticResource ShowWhen}}">
+                <TextBlock Text="版本说明" FontWeight="SemiBold"/>
+                <Grid ColumnSpacing="9">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border CornerRadius="2" Background="{ThemeResource ControlStrongStrokeColorDefaultBrush}" Opacity="0.45"/>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="{Binding NotePreview}" MaxLines="2" TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <HyperlinkButton Content="查看原文" Padding="0" MinHeight="20" Click="ReadNotesClicked"/>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="PairRow">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,1,1" Padding="12,10">
+                <StackPanel Spacing="4">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ContentControl Content="{Binding Add}" ContentTemplate="{StaticResource Identity}" HorizontalContentAlignment="Stretch"/>
+                        <Button Grid.Column="1" Content="更新此 Mod" IsEnabled="{Binding CanApply}" Click="PairClicked" ToolTipService.ToolTip="仅新增此版本并禁用原版"/>
+                    </Grid>
+                    <TextBlock Text="{Binding Add.Transition}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="54,0,0,0"/>
+                    <ItemsControl ItemsSource="{Binding Actions}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" IsEnabled="{Binding CanCheck}" MinWidth="0">
+                                        <TextBlock Text="{Binding FileAction}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/>
+                                    </CheckBox>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding StateLabel}" Style="{StaticResource Hint}"/>
+                                        <ProgressBar Value="{Binding Percent}" Height="{Binding ProgressHeight}" MinHeight="0"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Style="{StaticResource Quiet}" Click="RowMenuClicked" AutomationProperties.Name="{Binding FileAction}">
+                                        <FontIcon Glyph="&#xE712;" FontSize="17"/>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ContentControl Content="{Binding Add}" ContentTemplate="{StaticResource InlineNotes}" HorizontalContentAlignment="Stretch" Margin="54,0,0,0"/>
+                    <ContentControl Content="{Binding Disable}" ContentTemplate="{StaticResource InlineNotes}" HorizontalContentAlignment="Stretch" Margin="54,0,0,0"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
         <DataTemplate x:Key="UpdateRow">
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,1,1">
-                <Grid Padding="12,10,9,10" ColumnSpacing="10" RowSpacing="0" SizeChanged="RowSizeChanged">
+                <Grid Padding="12,10,9,10" ColumnSpacing="10" SizeChanged="RowSizeChanged">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="3*"/>
-                        <ColumnDefinition Width="1.65*"/>
-                        <ColumnDefinition Width="1.8*"/>
+                        <ColumnDefinition Width="1.1*"/>
+                        <ColumnDefinition Width="1.6*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" IsEnabled="{Binding CanCheck}"
-                              AutomationProperties.Name="{Binding Title}" MinWidth="24" VerticalAlignment="Center"/>
-                    <Border Grid.Column="1" Width="44" Height="44" CornerRadius="5" Margin="0,0,2,0"
-                            Background="{ThemeResource LayerFillColorAltBrush}" BorderThickness="1"
-                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
-                        <Grid>
-                            <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       FontSize="20" FontWeight="SemiBold"/>
-                            <Image DataContextChanged="IconChanged" Stretch="Uniform" AutomationProperties.Name="{Binding Title}"/>
-                        </Grid>
-                    </Border>
-                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
-                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
-                        <TextBlock Style="{StaticResource Hint}" Text="{Binding VersionText}" MaxLines="1" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="1">
-                        <TextBlock Text="{Binding Category}" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Amount}" Style="{StaticResource Hint}" MaxLines="1"
-                                   Visibility="{Binding NeedsBytes, Converter={StaticResource ShowWhen}}"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="4" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="{Binding StateLabel}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding StateLabel}"/>
+                              AutomationProperties.Name="{Binding FileAction}" MinWidth="24" VerticalAlignment="Center"/>
+                    <ContentControl HorizontalContentAlignment="Stretch" Grid.Column="1" Content="{Binding Mode=OneWay}" ContentTemplate="{StaticResource Identity}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Category}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="3" Tag="Status" VerticalAlignment="Center" Spacing="3">
+                        <TextBlock Text="{Binding StateLabel}" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding StateLabel}"/>
                         <ProgressBar Value="{Binding Percent}" MaxWidth="160" HorizontalAlignment="Stretch"
                                      Height="{Binding ProgressHeight}" MinHeight="0"/>
                     </StackPanel>
-                    <Button Grid.Column="5" Content="{Binding Action}" Width="112" Padding="6,4" IsEnabled="{Binding CanCheck}"
-                            Click="SingleClicked" VerticalAlignment="Center" AutomationProperties.Name="{Binding Action}"/>
-                    <Button Grid.Column="6" Style="{StaticResource Quiet}" Click="RowMenuClicked"
+                    <Button Grid.Column="4" Content="{Binding Action}" Width="98" Padding="6,4" IsEnabled="{Binding CanCheck}"
+                            Click="SingleClicked" VerticalAlignment="Center" AutomationProperties.Name="{Binding SingleLabel}"
+                            ToolTipService.ToolTip="{Binding SingleLabel}"/>
+                    <Button Grid.Column="5" Style="{StaticResource Quiet}" Click="RowMenuClicked"
                             ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
                         <FontIcon Glyph="&#xE712;" FontSize="17"/>
                     </Button>
-                    <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="5" Spacing="6" Margin="0,3,8,3"
-                                Visibility="{Binding HasNotes, Converter={StaticResource ShowWhen}}">
-                        <TextBlock Text="版本说明" FontWeight="SemiBold"/>
-                        <Grid ColumnSpacing="9">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="3"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Border CornerRadius="2" Background="{ThemeResource ControlStrongStrokeColorDefaultBrush}" Opacity="0.45"/>
-                            <StackPanel Grid.Column="1" Spacing="4">
-                                <TextBlock Text="{Binding NotePreview}" MaxLines="2" TextWrapping="Wrap"
-                                           TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <HyperlinkButton Content="详细显示" Padding="0" MinHeight="20" Click="ReadNotesClicked"/>
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
+                    <ContentControl HorizontalContentAlignment="Stretch" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="5" Margin="54,0,0,0"
+                                      Content="{Binding Mode=OneWay}" ContentTemplate="{StaticResource InlineNotes}"/>
                 </Grid>
             </Border>
         </DataTemplate>
-        <local:UpdateTemplateSelector x:Key="Templates" Header="{StaticResource GroupRow}" Item="{StaticResource UpdateRow}"/>
+        <local:UpdateTemplateSelector x:Key="Templates" Pair="{StaticResource PairRow}" Header="{StaticResource GroupRow}" Item="{StaticResource UpdateRow}"/>
         <Style x:Key="RowContainer" TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="0"/>
@@ -123,107 +186,166 @@
         </Style>
     </Page.Resources>
 
-    <Grid Padding="28,10,28,12" RowSpacing="8" x:Name="PageGrid" SizeChanged="PageSizeChanged">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-        <Grid x:Name="FilterBar" ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Grid MaxWidth="580" HorizontalAlignment="Stretch">
-                <TextBox x:Name="Search" PlaceholderText="搜索 Mod、版本和文件" TextChanged="SearchChanged" Padding="11,5,40,5"/>
-                <FontIcon Glyph="&#xE721;" FontSize="14" HorizontalAlignment="Right" Margin="0,0,12,0" IsHitTestVisible="False"/>
-            </Grid>
-            <Button Grid.Column="1" Style="{StaticResource Quiet}" ToolTipService.ToolTip="筛选与选择" AutomationProperties.Name="筛选与选择">
-                <FontIcon Glyph="&#xE71C;" FontSize="16"/>
-                <Button.Flyout>
-                    <Flyout>
-                        <StackPanel Spacing="8" MinWidth="184">
-                            <ComboBox x:Name="Filter" Header="筛选变更" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
-                                <x:String>全部差异</x:String>
-                                <x:String>仅 Mod</x:String>
-                                <x:String>配套文件</x:String>
-                                <x:String>需要确认</x:String>
-                                <x:String>玩家自装</x:String>
-                                <x:String>新增</x:String>
-                                <x:String>禁用</x:String>
-                            </ComboBox>
-                            <Button Content="勾选筛选内的常规项" HorizontalAlignment="Stretch" Click="SelectClicked"/>
-                            <Button Content="清空全部勾选" HorizontalAlignment="Stretch" Click="ClearClicked"/>
-                        </StackPanel>
-                    </Flyout>
-                </Button.Flyout>
-            </Button>
-            <Button Grid.Column="2" x:Name="MoreButton" Style="{StaticResource Quiet}" ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
-                <FontIcon Glyph="&#xE712;" FontSize="18"/>
-                <Button.Flyout>
-                    <MenuFlyout>
-                        <MenuFlyoutItem x:Name="OverviewButton" Text="本次更新概览" Click="OverviewClicked"/>
-                        <MenuFlyoutItem Text="历史与恢复" Click="HistoryClicked"/>
-                        <MenuFlyoutItem Text="备份玩家配置" Click="BackupClicked"/>
-                        <MenuFlyoutItem Text="查看更新日志" Click="LogClicked"/>
-                        <MenuFlyoutSeparator/>
-                        <MenuFlyoutItem Text="全量校验与恢复…" Click="RepairClicked"/>
-                    </MenuFlyout>
-                </Button.Flyout>
-            </Button>
-        </Grid>
-        <Grid Grid.Row="1" ColumnSpacing="14" Margin="0,14,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Spacing="1">
-                <TextBlock x:Name="PageTitle" Text="更新和下载" FontSize="25" FontWeight="SemiBold"/>
-                <TextBlock x:Name="Subtitle" Text="正在检查可用更新" TextWrapping="Wrap" FontSize="14"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" x:Name="Tools" VerticalAlignment="Top" Spacing="8">
-                <Button Content="检查更新" Style="{StaticResource AccentButtonStyle}" Click="CheckClicked"/>
-            </StackPanel>
-        </Grid>
-        <StackPanel Grid.Row="2" Spacing="5" x:Name="Notice">
-            <TextBlock x:Name="Headline" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <TextBlock x:Name="Message" TextWrapping="Wrap" IsTextSelectionEnabled="True"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2" TextTrimming="CharacterEllipsis"/>
-            <HyperlinkButton x:Name="ReadOverview" Visibility="Collapsed" Content="详细显示" Padding="0" Click="OverviewClicked"/>
-            <ProgressBar x:Name="Bar" Visibility="Collapsed"/>
-            <TextBlock x:Name="TransferText" Style="{StaticResource Hint}" Visibility="Collapsed"/>
-        </StackPanel>
-        <Grid Grid.Row="3">
-            <ListView x:Name="Rows" SelectionMode="None" ItemTemplateSelector="{StaticResource Templates}"
-                      ItemContainerStyle="{StaticResource RowContainer}" Padding="0,0,0,10">
-                <ListView.Footer>
-                    <Button x:Name="HistoryButton" Style="{StaticResource Quiet}" Margin="4,12" Click="HistoryClicked">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <FontIcon Glyph="&#xE81C;" FontSize="16"/>
-                            <TextBlock Text="历史与恢复"/>
-                        </StackPanel>
+    <SplitView x:Name="Details" DisplayMode="Overlay" PanePlacement="Right" OpenPaneLength="410" PaneClosed="DetailsClosed">
+        <SplitView.Pane>
+            <Grid Padding="18,14" RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <ContentPresenter x:Name="DetailIdentity" ContentTemplate="{StaticResource SummaryRow}"/>
+                    <Button Grid.Column="1" x:Name="CloseDetails" Click="ClosePane" Style="{StaticResource Quiet}" AutomationProperties.Name="关闭详情">
+                        <FontIcon Glyph="&#xE711;" FontSize="14"/>
                     </Button>
-                </ListView.Footer>
-            </ListView>
-            <TextBlock x:Name="Empty" Style="{StaticResource Hint}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-        </Grid>
-        <Grid Grid.Row="4" ColumnSpacing="12" Margin="0,3,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="Summary" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock x:Name="HintText" Style="{StaticResource Hint}" Visibility="Collapsed"/>
+                </Grid>
+                <Grid Grid.Row="1" ColumnSpacing="3"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.45*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <ToggleButton Grid.Column="0" x:Name="Tab0" Content="概览" Tag="0" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
+                    <ToggleButton Grid.Column="1" x:Name="Tab1" Content="版本说明" Tag="1" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
+                    <ToggleButton Grid.Column="2" x:Name="Tab2" Content="历史" Tag="2" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
+                    <ToggleButton Grid.Column="3" x:Name="Tab3" Content="文件" Tag="3" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
+                </Grid>
+                <ScrollViewer Grid.Row="2" x:Name="DetailScroll">
+                    <StackPanel Spacing="10" x:Name="DetailBody" Padding="0,0,10,6"/>
+                </ScrollViewer>
+            </Grid>
+        </SplitView.Pane>
+        <Grid Padding="28,10,28,12" RowSpacing="8" x:Name="PageGrid" SizeChanged="PageSizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid x:Name="FilterBar" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="Search" PlaceholderText="搜索 Mod、版本和文件" TextChanging="SearchChanged"/>
+                <Button Grid.Column="1" x:Name="FilterButton" Style="{StaticResource Quiet}" AutomationProperties.Name="筛选">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE71C;" FontSize="15"/>
+                        <TextBlock x:Name="FilterLabel" Text="筛选"/>
+                    </StackPanel>
+                    <Button.Flyout>
+                        <Flyout>
+                            <StackPanel Spacing="8" MinWidth="190">
+                                <ComboBox x:Name="FileFilter" Header="文件类型" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                    <x:String>全部文件</x:String><x:String>Mod</x:String><x:String>配置</x:String><x:String>脚本</x:String><x:String>资源</x:String>
+                                </ComboBox>
+                                <ComboBox x:Name="ActionFilter" Header="操作" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                    <x:String>全部操作</x:String><x:String>新增</x:String><x:String>禁用</x:String><x:String>更新</x:String><x:String>移至历史</x:String><x:String>恢复</x:String>
+                                </ComboBox>
+                                <ComboBox x:Name="StateFilter" Header="状态" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                    <x:String>全部状态</x:String><x:String>已选</x:String><x:String>未选</x:String><x:String>需要确认</x:String>
+                                    <x:String>玩家自装</x:String><x:String>已忽略</x:String><x:String>可能关联</x:String>
+                                </ComboBox>
+                                <Button Content="清除筛选和搜索" Click="ClearFilters" HorizontalAlignment="Stretch"/>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+                <Button Grid.Column="2" x:Name="ChooseButton" Content="选择 ▾" Style="{StaticResource Quiet}">
+                    <Button.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Text="全选当前结果" Click="SelectClicked"/>
+                            <MenuFlyoutItem Text="取消选择当前结果" Click="DeselectClicked"/>
+                            <MenuFlyoutSeparator/>
+                            <MenuFlyoutItem Text="恢复全部推荐选择" Click="ResetClicked"/>
+                            <MenuFlyoutItem Text="清空全部选择" Click="ClearClicked"/>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+                <Button Grid.Column="3" x:Name="MoreButton" Style="{StaticResource Quiet}" ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
+                    <FontIcon Glyph="&#xE712;" FontSize="18"/>
+                    <Button.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem x:Name="OverviewButton" Text="版本更新说明" Click="OverviewClicked" Icon="Document"/>
+                            <MenuFlyoutItem Text="操作日志" Click="LogClicked" Icon="List"/>
+                            <MenuFlyoutSeparator/>
+                            <MenuFlyoutItem Text="备份游戏配置…" Click="BackupClicked" Icon="Save"/>
+                            <MenuFlyoutItem x:Name="HistoryMenu" Text="备份与恢复…" Click="HistoryClicked" Icon="Clock"/>
+                            <MenuFlyoutItem x:Name="RulesMenu" Text="忽略管理…" Click="RulesClicked" Icon="BlockContact"/>
+                            <MenuFlyoutSeparator/>
+                            <MenuFlyoutItem x:Name="RepairMenu" Text="检查文件完整性…" Click="RepairClicked" Icon="Repair"/>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+            <Grid Grid.Row="1" ColumnSpacing="14" Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="1">
+                    <HyperlinkButton x:Name="BackButton" Content="← 返回更新和下载" Click="BackClicked" Visibility="Collapsed" Padding="0"/>
+                    <TextBlock x:Name="PageTitle" Text="更新和下载" TextWrapping="Wrap" FontSize="25" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Subtitle" Text="正在检查可用更新" TextWrapping="Wrap" FontSize="14"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" x:Name="Tools" VerticalAlignment="Top" Spacing="8">
+                    <Button x:Name="CheckButton" Content="检查更新" Click="CheckClicked"/>
+                </StackPanel>
+            </Grid>
+            <StackPanel Grid.Row="2" Spacing="4">
+                <StackPanel x:Name="Chips" Orientation="Horizontal" Spacing="4" Visibility="Collapsed"/>
+                <StackPanel x:Name="Notice" Spacing="3">
+                    <TextBlock x:Name="Headline" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="Message" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <HyperlinkButton x:Name="ReadOverview" Visibility="Collapsed" Content="版本更新说明" Padding="0" Click="OverviewClicked"/>
+                        <HyperlinkButton x:Name="NoticeAction" Visibility="Collapsed" Padding="0" Click="NoticeClicked"/>
+                        <HyperlinkButton x:Name="ErrorDetails" Visibility="Collapsed" Content="查看技术详情" Padding="0" Click="ErrorClicked"/>
+                    </StackPanel>
+                    <ContentPresenter x:Name="ActiveTransfer" ContentTemplate="{StaticResource SummaryRow}" Visibility="Collapsed"/>
+                    <ProgressBar x:Name="Bar" Visibility="Collapsed"/>
+                    <TextBlock x:Name="TransferText" Style="{StaticResource Hint}" Visibility="Collapsed"/>
+                </StackPanel>
             </StackPanel>
-            <Button x:Name="CancelButton" Grid.Column="1" Content="取消" Click="CancelClicked" Visibility="Collapsed"/>
-            <Button x:Name="ApplyButton" Grid.Column="2" MinWidth="125" Content="应用所选" IsEnabled="False"
-                    Style="{StaticResource AccentButtonStyle}" Click="ApplyClicked"/>
+            <Grid Grid.Row="3">
+                <ListView x:Name="Rows" SelectionMode="None" ItemTemplateSelector="{StaticResource Templates}"
+                          ItemContainerStyle="{StaticResource RowContainer}" Padding="0,0,0,10">
+                    <ListView.Footer>
+                        <Button x:Name="HistoryButton" Style="{StaticResource Quiet}" Margin="4,12" Click="HistoryClicked">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE81C;" FontSize="16"/>
+                                <TextBlock Text="备份与恢复"/>
+                            </StackPanel>
+                        </Button>
+                    </ListView.Footer>
+                </ListView>
+                <TextBlock x:Name="Empty" Style="{StaticResource Hint}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Grid>
+            <Grid Grid.Row="4" x:Name="ActionBar" ColumnSpacing="8" RowSpacing="4" Margin="0,3,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="Totals" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="Summary" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="HintText" Style="{StaticResource Hint}" Visibility="Collapsed"/>
+                </StackPanel>
+                <Button x:Name="ViewChosen" Grid.Column="1" Content="查看已选" Click="ViewChosenClicked" Style="{StaticResource Quiet}"/>
+                <Button x:Name="RetryButton" Grid.Column="2" Style="{StaticResource AccentButtonStyle}" Click="RetryClicked" Visibility="Collapsed"/>
+                <Button x:Name="CancelButton" Grid.Column="2" Content="取消" Click="CancelClicked" Visibility="Collapsed"/>
+                <Button x:Name="ApplyButton" Grid.Column="2" MinWidth="125" Content="应用全部已选" IsEnabled="False"
+                        Style="{StaticResource AccentButtonStyle}" Click="ApplyClicked"/>
+            </Grid>
         </Grid>
-    </Grid>
+    </SplitView>
 </Page>
