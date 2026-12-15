@@ -29,6 +29,14 @@ try
             var inventory = installed.Enumerate("mods").Where(Planner.Mod)
                 .ToDictionary(x => x, x => installed.Read(x)!, StringComparer.OrdinalIgnoreCase);
             var result = Planner.Build(args[1], known, commit, list, inventory, installed.Read, new(), false);
+            var notes = await live.NotesAsync(known.Applied, commit, timeout.Token);
+            GitNote.Assign(result, notes);
+            ComponentDetails.Load(result, installed, timeout.Token);
+            Console.WriteLine($"Git messages {notes.Count}, overview {result.Overview.Count}, icons {result.Items.Count(x => x.Info.Icon != null)}");
+            foreach (var row in result.Items.Where(x => x.Notes.Count != 0))
+                Console.WriteLine($"Matched {row.Title} {row.VersionText}: {string.Join(", ", row.Notes.Select(x => x.Sha[..8]))}");
+            Check(result.Overview.Count + result.Items.Sum(x => x.Notes.Count) == result.Notes.Count,
+                "actual commit attribution covers each note once");
             Console.WriteLine($"Preview {known.Applied} -> {commit}, {inventory.Count} local mods");
             foreach (var group in result.Items.GroupBy(x => x.Kind))
                 Console.WriteLine($"{group.First().Action} {group.Count()}, default {group.Count(x => x.Selected)}, paired {group.Count(x => x.PairHint != "")}");
@@ -73,6 +81,10 @@ try
 
     Task<UpdatePlan> Scan() => engine.CheckAsync(false, _ => { }, default);
     Task Apply(UpdatePlan p) => engine.ApplyAsync(p, _ => { }, default);
+    remote.FailNotes = true;
+    var offline = await Scan();
+    Check(offline.Items.Count > 0 && offline.Notes.Count == 0, "optional Git messages can be unavailable");
+    remote.FailNotes = false;
     var p = await Scan();
     Check(p.NewRelease && store.ReadApplied() == a && remote.Requests.Count == 0, "preview does not download or advance");
     Check(p.Items.Any(x => x.Kind == Change.Add && x.Name == "mods/missing.jar" && !x.Selected) &&
@@ -85,7 +97,10 @@ try
     Check(remote.Requests.SequenceEqual(["mods/a.jar"]) && store.ReadApplied() == b &&
         File.ReadAllText(store.Resolve("mods/b.jar")) == "v1b", "partial application");
     var restore = engine.History().First(x => x.Title.Contains("应用前"));
+    var previousQueries = remote.NoteQueries;
     p = await Scan();
+    Check(remote.NoteQueries == previousQueries && p.Items.Single(x => x.Name == "mods/new.jar").Notes.Count == 1,
+        "partial update reuses the original commit message");
     Check(!p.NewRelease && p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Add).Ignore == b &&
         p.Items.Any(x => x.Selected), "same release still actionable");
     p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Disable).Selected = false;
@@ -188,6 +203,26 @@ try
     Check(!Find("me.jar", Change.Disable).Selected && !Find("edited.jar", Change.Disable).Selected &&
         !Find("edited.jar", Change.Add).Selected && Find("Foo-1.0.jar", Change.Disable).Selected,
         "three-way defaults preserve personal and edited files");
+    var text = "上游原始标题\r\n\r\n第二段，保留空格  ";
+    using var commitJson = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new {
+        sha = b, commit = new { message = text }, files = new[] { new { filename = "mods/Foo-2.0.jar" } }
+    }));
+    var exact = GitNote.Read(commitJson.RootElement)!;
+    p.Notes.Clear();
+    p.Overview.Clear();
+    GitNote.Assign(p, [exact, new GitNote(a, "many", ["mods/Foo-2.0.jar", "other.json"]),
+        new GitNote(new string('c',40), "unknown", []),
+        new GitNote(new string('d',40), "ambiguous", ["mods/exact.jar"]),
+        new GitNote(new string('e',40), "similar", ["mods/Foo-2.1.jar"])]);
+    Check(Find("Foo-2.0.jar", Change.Add).Notes.Single().Message == text && exact.Title == "上游原始标题" &&
+        exact.Link.AbsoluteUri.EndsWith("/commit/" + b), "unaltered upstream message and commit link");
+    Check(p.Overview.Count == 4 && p.Items.Sum(x => x.Notes.Count) == 1,
+        "multi-path, ambiguous, unknown and similar names stay in overview");
+    Check(ComponentDetails.FromName("mods/minevegas-casino-neoforge-1.21.1-1.1.5.jar",null)
+        is { Title:"Minevegas casino", Version:"1.1.5" }, "readable name and version fallback");
+    Check(ComponentDetails.FromName("mods/c2me-mc1.21.1-0.4.0-alpha.0.120.jar.disabled",null).Version ==
+        "0.4.0-alpha.0.120", "long pre-release version is not truncated");
+
     var exactAdd = Find("exact.jar", Change.Add);
     exactAdd.Ignore = "*";
     exactAdd.Selected = false;
@@ -258,6 +293,16 @@ try
     Check(p.ValidateSelection()?.Contains("占用") == true && !p.Items.Any(x =>
         x.Kind == Change.Disable && x.Name.EndsWith(".disabled")), "disabled path conflict without duplicate disable");
 
+    using (var zip = System.IO.Compression.ZipFile.Open(store.Resolve("mods/meta.jar"), System.IO.Compression.ZipArchiveMode.Create))
+    {
+        using (var output = new StreamWriter(zip.CreateEntry("META-INF/neoforge.mods.toml").Open()))
+            output.WriteLine("[[mods]]\ndisplayName=\"Readable Name\"\nversion=\"3.0.2\"\nlogoFile=\"icon.png\"");
+        using var icon = zip.CreateEntry("icon.png").Open();
+        icon.Write([1, 2, 3]);
+    }
+    p = await Scan();
+    Check(Find("meta.jar", Change.Disable).Info is { Title:"Readable Name", Version:"3.0.2", Icon.Length:3 },
+        "local NeoForge title version and logo");
     var previous = store.Read("mods/me.jar")!;
     store.Preserve("mods/me.jar", previous);
     Put("mods/me.jar", "after write", false);
@@ -280,11 +325,19 @@ static void Check(bool ok, string name)
     Console.WriteLine("PASS " + name);
 }
 
-sealed class Fake(string latest) : IUpdateSource
+sealed class Fake(string latest) : IUpdateSource, IReleaseNotes
 {
     private readonly Dictionary<string, string> _files = [];
     public readonly List<string> Requests = [];
     public bool Bad;
+    public int NoteQueries;
+    public bool FailNotes;
+    public Task<IReadOnlyList<GitNote>> NotesAsync(string from, string target, CancellationToken ct)
+    {
+        NoteQueries++;
+        if (FailNotes) throw new System.Net.Http.HttpRequestException("offline");
+        return Task.FromResult<IReadOnlyList<GitNote>>([new GitNote(target, "raw title\nmessage", ["mods/new.jar"])]);
+    }
     public void Add(string path, string data) => _files[path] = data;
     public Task<string> LatestAsync(CancellationToken ct) => Task.FromResult(latest);
     public Task<Dictionary<string, Artifact>> TreeAsync(string commit, CancellationToken ct) => Task.FromResult(

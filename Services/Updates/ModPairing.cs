@@ -21,14 +21,14 @@ internal static class ModPairing
             pair.Add.Similar.Add(pair.Disable);
             if (pairs.ContainsKey(pair.Add) || !paired.Add(pair.Disable)) continue;
             pairs.Add(pair.Add, pair);
-            var label = $"名称相似 {pair.Score:P0} · 可分别勾选";
+            var label = $"可能关联 · 名称相似 {pair.Score:P0} · 可分别勾选";
             pair.Add.PairHint = pair.Disable.PairHint = label;
         }
         foreach (var add in additions)
         {
             rows.Add(add);
             if (pairs.TryGetValue(add, out var match)) rows.Add(match.Disable);
-            if (add.Similar.Count > 0 && add.PairHint == "") add.PairHint = "另有相似文件，可独立选择";
+            if (add.Similar.Count > 0 && add.PairHint == "") add.PairHint = "可能关联 · 可分别勾选";
             if (add.Similar.Count > 1) add.PairHint += $" · {add.Similar.Count} 个相似文件";
         }
         rows.AddRange(disables.Where(x => !paired.Contains(x)));

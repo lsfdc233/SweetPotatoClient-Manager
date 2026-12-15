@@ -35,6 +35,21 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
             repair ? new(Paths) : _store.Preferences(), repair);
         plan.Note = repair ? "全量校验已完成。仅替换勾选的差异，保留个人文件。" :
             "已扫描 Mod 及上游变更的配套文件。未声明的依赖需自行确认。";
+        if (!plan.NewRelease && state.Notes.Count > 0)
+            GitNote.Assign(plan, state.Notes);
+        else if (source is IReleaseNotes notes)
+        {
+            report(new("读取 Git 提交说明", 0, 0));
+            try { GitNote.Assign(plan, await notes.NotesAsync(state.Applied, target, ct)); }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or
+                System.Net.Http.HttpRequestException or OperationCanceledException or System.Text.Json.JsonException
+                or KeyNotFoundException or InvalidOperationException)
+            {
+                plan.Note += " 提交说明暂不可用。";
+                AppEnvironment.Log("读取 Git 提交说明失败 " + ex.Message);
+            }
+        }
+        ComponentDetails.Load(plan, _store, ct);
         return plan;
     }
 
@@ -79,6 +94,7 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         var next = new Installation
         {
             Applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target,
+            Notes = plan.IsRelease ? plan.Notes : plan.Mode == PlanMode.Config ? current.Notes : [],
             Files = new(plan.Baseline.Files, Paths)
         };
         foreach (var (key, file) in plan.Matched) next.Files[key] = file;

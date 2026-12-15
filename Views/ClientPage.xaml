@@ -9,35 +9,48 @@
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <DataTemplate x:Key="UpdateRow">
-            <Grid Padding="0,9" ColumnSpacing="10">
+            <Grid Padding="2,4" ColumnSpacing="10" MinHeight="52">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="66"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" IsEnabled="{Binding CanCheck}"
-                          AutomationProperties.Name="{Binding Name}" MinWidth="32" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="{Binding Action}" FontSize="13" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontWeight="SemiBold"/>
-                <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/>
-                    <TextBlock Style="{StaticResource Hint}" Text="{Binding Description}" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                          AutomationProperties.Name="{Binding Title}" MinWidth="28" VerticalAlignment="Center"/>
+                <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7"
+                        Background="{ThemeResource AccentFillColorSecondaryBrush}">
+                    <Grid>
+                        <TextBlock Text="{Binding Initial}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+                        <Image DataContextChanged="IconChanged" Stretch="Uniform" AutomationProperties.Name="{Binding Title}"/>
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               ToolTipService.ToolTip="{Binding Title}"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="{Binding VersionText}" MaxLines="1" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-                <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <TextBlock Text="{Binding Amount}" HorizontalAlignment="Right" Style="{StaticResource Hint}"/>
-                    <TextBlock Text="{Binding Status}" HorizontalAlignment="Right" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Width="94" Spacing="4">
+                    <TextBlock Text="{Binding StateLabel}" Style="{StaticResource Hint}" HorizontalAlignment="Right" MaxLines="1"/>
+                    <ProgressBar Value="{Binding Percent}" Height="{Binding ProgressHeight}" MinHeight="0"/>
                 </StackPanel>
-                <Button Grid.Column="4" Content="详情" Click="DetailsClicked" VerticalAlignment="Center"
-                        Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="查看来源、校验值和忽略选项"/>
+                <Button Grid.Column="4" Content="{Binding Action}" MinWidth="76" IsEnabled="{Binding CanCheck}"
+                        Click="SingleClicked" VerticalAlignment="Center" AutomationProperties.Name="{Binding Action}"/>
+                <Button Grid.Column="5" VerticalAlignment="Center" Click="DetailsClicked" MinWidth="32"
+                        Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="更新说明、文件详情和忽略选项"
+                        AutomationProperties.Name="查看详情">
+                    <FontIcon Glyph="&#xE76C;" FontSize="13"/>
+                </Button>
             </Grid>
         </DataTemplate>
         <Style x:Key="RowContainer" TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         </Style>
     </Page.Resources>
-    <Grid Padding="24,18,24,14" RowSpacing="12">
+    <Grid Padding="20,14,20,12" RowSpacing="9">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -70,11 +83,21 @@
                 </DropDownButton>
             </StackPanel>
         </Grid>
-        <Border Grid.Row="1" Padding="16,12" CornerRadius="10" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        <Border Grid.Row="1" Padding="14,8" CornerRadius="10" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <StackPanel Spacing="6">
-                <TextBlock x:Name="Headline" FontSize="16" FontWeight="SemiBold" Text="正在读取客户端"/>
-                <TextBlock x:Name="Message" Style="{StaticResource Hint}" IsTextSelectionEnabled="True" MaxLines="4" TextTrimming="CharacterEllipsis"/>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="5">
+                        <TextBlock x:Name="Headline" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="Message" Style="{StaticResource Hint}" IsTextSelectionEnabled="True" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <Button x:Name="OverviewButton" Content="本次更新概览" Grid.Column="1" VerticalAlignment="Center"
+                            Visibility="Collapsed" Click="OverviewClicked"/>
+                </Grid>
                 <ProgressBar x:Name="Bar" Visibility="Collapsed"/>
                 <TextBlock x:Name="TransferText" Style="{StaticResource Hint}" Visibility="Collapsed"/>
             </StackPanel>
@@ -103,7 +126,18 @@
             <Border CornerRadius="10" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                 <ListView x:Name="Rows" SelectionMode="None" ItemTemplate="{StaticResource UpdateRow}"
-                          ItemContainerStyle="{StaticResource RowContainer}" Padding="4"/>
+                          ItemContainerStyle="{StaticResource RowContainer}" Padding="4">
+                    <ListView.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <TextBlock Margin="14,2,0,0" Text="{Binding Label}" FontWeight="SemiBold"
+                                               FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ListView.GroupStyle>
+                </ListView>
             </Border>
             <TextBlock x:Name="Empty" Style="{StaticResource Hint}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
         </Grid>
@@ -123,7 +157,7 @@
                 <TextBlock x:Name="HintText" Style="{StaticResource Hint}" Text="取消勾选仅跳过本次，打开详情可记住选择。"/>
             </StackPanel>
             <Button x:Name="CancelButton" Grid.Column="1" Content="取消" Click="CancelClicked" Visibility="Collapsed"/>
-            <Button x:Name="ApplyButton" Grid.Column="2" MinWidth="128" Content="应用所选" IsEnabled="False"
+            <Button x:Name="ApplyButton" Grid.Column="2" MinWidth="128" Content="批量应用" IsEnabled="False"
                     Style="{StaticResource AccentButtonStyle}" Click="ApplyClicked"/>
         </Grid>
     </Grid>

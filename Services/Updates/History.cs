@@ -29,6 +29,20 @@ public sealed partial class UpdateEngine
         return list;
     }
 
+    public IReadOnlyList<string> HistoryFor(string path)
+    {
+        using var lease = _store.Lock();
+        var result = new List<string>();
+        foreach (var entry in _store.Snapshots())
+        {
+            var snapshot = UpdateStore.Load<Snapshot>(entry);
+            if (!snapshot.Files.TryGetValue(path, out var file)) continue;
+            result.Add($"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm} · {snapshot.Name} · {file?.Blob[..8] ?? "未安装"}");
+            if (result.Count == 8) break;
+        }
+        return result;
+    }
+
     public int Backup(bool options, bool configs, bool shaders, Action<Transfer> report, CancellationToken ct)
     {
         using var lease = _store.Lock();
@@ -109,6 +123,7 @@ public sealed partial class UpdateEngine
             });
         }
         plan.Note = entry.Title + "。缺失原件无法恢复，额外安装的 Mod 默认保留。";
+        ComponentDetails.Load(plan, _store, ct);
         return plan;
     }
 }

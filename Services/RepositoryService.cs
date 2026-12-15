@@ -12,11 +12,25 @@ public interface IUpdateSource
     Task DownloadAsync(Artifact file, string output, int attempt, Action<long, long?> report, CancellationToken ct);
 }
 
-public sealed class RepositoryService : IUpdateSource
+public sealed class RepositoryService : IUpdateSource, IReleaseNotes
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(40) };
 
     public Task<string> LatestAsync(CancellationToken ct) => new GitStreamingService().GetLatestHashAsync(ct: ct);
+
+    public async Task<IReadOnlyList<GitNote>> NotesAsync(string from, string target, CancellationToken ct)
+    {
+        if (!UpdateStore.IsOid(target)) throw new InvalidDataException("发布编号无效");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var compare = UpdateStore.IsOid(from) && !target.Equals(from, StringComparison.OrdinalIgnoreCase);
+        var path = compare ? $"compare/{from}...{target}" : $"git/commits/{target}";
+        using var doc = JsonDocument.Parse(await Http.GetByteArrayAsync(
+            $"{AppInfo.ClientRepositoryApi}/{path}", timeout.Token));
+        var json = doc.RootElement;
+        if (!compare) return GitNote.Read(json) is { } note ? [note] : [];
+        return json.GetProperty("commits").EnumerateArray().Reverse().Select(GitNote.Read).OfType<GitNote>().ToArray();
+    }
 
     public async Task<Dictionary<string, Artifact>> TreeAsync(string commit, CancellationToken ct)
     {

@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using SweetPotatoManager.Services;
 using SweetPotatoManager.Services.Updates;
 using static SweetPotatoManager.Services.Updates.UpdateItem;
@@ -11,6 +12,20 @@ public sealed partial class ClientPage : Page
     private readonly ManagerContext _context = AppServices.RequireContext();
     private UpdateEngine? _engine;
     private UpdatePlan? _plan;
+    private UpdatePlan? _displayed;
+    private readonly CollectionViewSource _groups = new() { IsSourceGrouped = true };
+    private IReadOnlyList<UpdateItem> _visible = [];
+    private void ShowGroups(IEnumerable<UpdateItem> items)
+    {
+        var grouped = items.GroupBy(x => x.Section)
+            .OrderBy(g => g.Any(x => x.Selected) ? 0 : 1)
+            .ThenBy(g => g.Key == "可能关联" ? 0 : g.Key == "玩家自装" ? 2 : 1)
+            .Select(g => new ComponentGroup(g.Key, g)).ToList();
+        _visible = grouped.SelectMany(x => x).ToArray();
+        _groups.Source = grouped;
+        Rows.ItemsSource = _groups.View;
+    }
+
     private CancellationTokenSource? _cancel;
     private bool _batch;
     private bool _loaded;
@@ -30,7 +45,8 @@ public sealed partial class ClientPage : Page
                 Headline.Text = "尚未选择客户端";
                 Message.Text = "请从安装页选择已有实例或安装整合包。";
                 Enable(Tools, false);
-                Enable(FilterBar, false);
+                OverviewButton.IsEnabled = false;
+        Enable(FilterBar, false);
                 return;
             }
             _engine = new(Root, new RepositoryService());
@@ -49,6 +65,7 @@ public sealed partial class ClientPage : Page
         using var cancel = new CancellationTokenSource();
         _cancel = cancel;
         _context.State.Busy = true;
+        OverviewButton.IsEnabled = false;
         Enable(FilterBar, false);
         Enable(Tools, false);
         Rows.IsEnabled = Ignored.IsEnabled = false;
@@ -68,8 +85,12 @@ public sealed partial class ClientPage : Page
             TransferText.Text = $"{SizeText(t.Bytes)} / {(t.Size is long n ? SizeText(n) : "大小待定")}   ·   {SizeText((long)t.Speed)}/s   ·   共收到 {SizeText(t.TotalBytes)}";
             if (_plan != null && t.File != "")
             {
-                var item = _plan.Items.FirstOrDefault(x => x.Desired?.SourcePath == t.File || x.Name == t.File);
-                if (item != null) item.Status = t.Phase;
+                foreach (var item in _plan.Selected.Where(x =>
+                    t.Phase == "应用" ? x.After == t.File || x.Before == t.File : x.Desired?.SourcePath == t.File))
+                {
+                    item.Status = t.Phase;
+                    item.Percent = t.Phase == "下载" && t.Size > 0 ? t.Bytes * 100d / t.Size.Value : 0;
+                }
             }
         });
         try
@@ -79,6 +100,7 @@ public sealed partial class ClientPage : Page
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
             Headline.Text = "已取消";
+            if (_plan != null) foreach (var row in _plan.Selected) { row.Percent = 0; row.Status = ""; }
             if (_plan == null) Empty.Text = "检查已取消";
             Message.Text = "保留已校验的文件，稍后可以继续。";
         }
@@ -99,6 +121,7 @@ public sealed partial class ClientPage : Page
             CancelButton.Visibility = Bar.Visibility = TransferText.Visibility = Visibility.Collapsed;
             Enable(FilterBar, _plan != null);
             Enable(Tools, true);
+            OverviewButton.IsEnabled = true;
             Rows.IsEnabled = true;
             Ignored.IsEnabled = _plan != null;
             Summarize();
@@ -107,7 +130,8 @@ public sealed partial class ClientPage : Page
 
     private Task Scan(bool repair) => Run(async (report, ct) =>
     {
-        _plan = null;
+        _displayed = _plan = null;
+        OverviewButton.Visibility = Visibility.Collapsed;
         Rows.ItemsSource = IgnoredRows.ItemsSource = null;
         Ignored.Visibility = Visibility.Collapsed;
         Empty.Text = "正在核对文件…";
@@ -121,7 +145,7 @@ public sealed partial class ClientPage : Page
 
     private void Display(UpdatePlan plan)
     {
-        _plan = plan;
+        _displayed = _plan = plan;
         Search.Text = "";
         Filter.SelectedIndex = 0;
         Ignored.IsExpanded = false;
@@ -133,14 +157,17 @@ public sealed partial class ClientPage : Page
             PlanMode.Repair => "全量恢复预览",
             _ => plan.NewRelease ? "发现新发布" : "没有新提交，仍可处理本地差异"
         };
-        Message.Text = plan.Note;
+        Message.Text = plan.Overview.FirstOrDefault()?.Title ??
+            (plan.Notes.Count == 1 ? plan.Notes[0].Title : plan.Note);
+        OverviewButton.Visibility = plan.IsRelease ? Visibility.Visible : Visibility.Collapsed;
+        OverviewButton.Content = $"本次更新概览 · {plan.Notes.Count}";
         foreach (var item in plan.Items)
             item.PropertyChanged += (_, args) =>
             {
                 if (_batch || args.PropertyName != nameof(UpdateItem.Selected)) return;
                 Summarize();
             };
-        ApplyButton.Content = plan.IsRelease ? "应用所选" : "恢复所选";
+        ApplyButton.Content = plan.IsRelease ? "批量应用" : "批量恢复";
         FilterRows();
         _context.AddLog($"{Headline.Text} · {plan.Target} · 可选 {plan.Items.Count(x => x.Selectable)} 项");
         if (plan.IsRelease)
@@ -151,7 +178,9 @@ public sealed partial class ClientPage : Page
     {
         if (_plan == null) return;
         var list = _plan.Items.Where(x => x.Ignore == "" &&
-            (x.Name.Contains(Search.Text, StringComparison.OrdinalIgnoreCase) ||
+            (x.Title.Contains(Search.Text, StringComparison.OrdinalIgnoreCase) ||
+             x.VersionText.Contains(Search.Text, StringComparison.OrdinalIgnoreCase) ||
+             x.Name.Contains(Search.Text, StringComparison.OrdinalIgnoreCase) ||
              x.Description.Contains(Search.Text, StringComparison.OrdinalIgnoreCase)) &&
             (Filter.SelectedIndex switch
             {
@@ -163,7 +192,7 @@ public sealed partial class ClientPage : Page
                 6 => x.Kind == Change.Disable,
                 _ => true
             })).ToList();
-        Rows.ItemsSource = list;
+        ShowGroups(list);
         Empty.Text = list.Count > 0 ? "" : _plan.Items.Count == 0 ? "未发现差异" : "当前筛选下没有项目";
         var ignored = _plan.Items.Where(x => x.Ignore != "").ToList();
         Ignored.Header = $"已忽略  ·  {ignored.Count}   打开详情可取消忽略";
@@ -189,7 +218,36 @@ public sealed partial class ClientPage : Page
         ApplyButton.IsEnabled = !Busy && issue == null;
     }
 
-    private async void ApplyClicked(object sender, RoutedEventArgs e)
+    private async void ApplyClicked(object sender, RoutedEventArgs e) => await ApplySelectionAsync();
+
+    private async void SingleClicked(object sender, RoutedEventArgs e)
+    {
+        if (Busy || _plan is not { } plan || sender is not Button { DataContext: UpdateItem row } || !row.CanCheck) return;
+        var previous = plan.Selected.ToHashSet();
+        try
+        {
+            _batch = true;
+            foreach (var item in plan.Items) item.Selected = item == row;
+            _batch = false;
+            Summarize();
+            if (plan.ValidateSelection() is { } message)
+            {
+                await UiHelpers.ShowAsync(XamlRoot, "请使用批量应用", message);
+                return;
+            }
+            await ApplySelectionAsync();
+        }
+        finally
+        {
+            _batch = true;
+            if (_plan == plan)
+                foreach (var item in plan.Items) item.Selected = previous.Contains(item);
+            _batch = false;
+            Summarize();
+        }
+    }
+
+    private async Task ApplySelectionAsync()
     {
         if (_plan is not { } plan || Busy || plan.ValidateSelection() != null) return;
         if (_context.StartingGame || _context.Game is { HasExited: false })
@@ -202,7 +260,7 @@ public sealed partial class ClientPage : Page
         var confirm = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "确认应用所选内容",
+            Title = chosen.Count == 1 ? $"确认{chosen[0].Action}" : "确认批量应用",
             PrimaryButtonText = "确认应用",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -221,23 +279,19 @@ public sealed partial class ClientPage : Page
 
         await Run(async (report, ct) =>
         {
-            foreach (var row in chosen) row.Status = "等待";
+            foreach (var row in chosen) { row.Percent = 0; row.Status = "等待"; }
             await Task.Run(() => _engine!.ApplyAsync(plan, report, ct), ct);
             var pending = plan.Items.Count(x => !x.Selected && x.Selectable);
             var applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target;
             _context.PublishClientStatus(Root, applied, plan.IsRelease ? plan.Target : "", plan.IsRelease ? pending : 0);
-            foreach (var row in chosen)
-            {
-                row.Status = "已完成";
-                plan.Items.Remove(row);
-            }
+            foreach (var row in chosen) row.Status = "已完成";
             Headline.Text = $"已应用 {chosen.Count} 项 · {actions}";
             Message.Text = $"保留 {pending} 个未选项目。重新检查可继续处理，历史与恢复可撤回变更。";
             _context.AddLog(Headline.Text + " · " + plan.Target);
             NotificationService.UpdateCompleted("整合包", Headline.Text);
             Versions.Text = "上次应用 " + Short(applied);
             _plan = null;
-            Rows.ItemsSource = chosen;
+            ShowGroups(chosen);
             Empty.Text = "";
             Ignored.Visibility = Visibility.Collapsed;
             Summary.Text = "已保存恢复点";
@@ -248,20 +302,13 @@ public sealed partial class ClientPage : Page
     private async void DetailsClicked(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: UpdateItem item } || Busy) return;
-        var file = item.Desired;
-        var details = $"{item.Action} · {item.Name}\n{item.Description}\n\n本地版本  {item.Local?.Version ?? item.Before ?? "无"}\n本地对象  {item.Local?.Blob ?? "无"}\n目标版本  {file?.Version ?? item.After ?? "无"}\n目标对象  {file?.Blob ?? "无"}";
-        if (item.Similar.Count != 0)
-            details += "\n相似文件（独立选择）\n" + string.Join("\n", item.Similar.Select(x => x.Name));
-        if (file != null)
-            details += $"\n前置  {string.Join(", ", file.Requires ?? [])}\n来源  {(UpdateStore.IsOid(file.Commit) ? RepositoryService.RawUrl(file) : "本地历史")}";
-        var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        var panel = DetailPanel(item);
         var remember = item.Selectable && _plan?.Mode == PlanMode.Update;
         var rule = new ComboBox { Header = "记住选择", ItemsSource = new[] { "不忽略", "忽略此次发布", "持续忽略此操作" },
             SelectedIndex = item.Ignore == "" ? 0 : item.Ignore == "*" ? 2 : 1 };
         if (remember) panel.Children.Add(rule);
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "文件详情", CloseButtonText = "关闭",
-            PrimaryButtonText = remember ? "保存选择" : "", Content = new ScrollViewer { Content = panel, MaxHeight = 450 } };
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = item.Title, CloseButtonText = "关闭",
+            PrimaryButtonText = remember ? "保存选择" : "", Content = new ScrollViewer { Content = panel, MaxHeight = 460 } };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || _plan == null) return;
         var previous = item.Ignore;
         item.Ignore = rule.SelectedIndex switch { 1 => _plan.Target, 2 => "*", _ => "" };
@@ -312,9 +359,9 @@ public sealed partial class ClientPage : Page
 
     private void SelectClicked(object sender, RoutedEventArgs e)
     {
-        if (Rows.ItemsSource is not IEnumerable<UpdateItem> items) return;
+        if (_plan == null) return;
         _batch = true;
-        foreach (var row in items.Where(x => x.Default)) row.Selected = true;
+        foreach (var row in _visible.Where(x => x.Default)) row.Selected = true;
         _batch = false;
         Summarize();
     }

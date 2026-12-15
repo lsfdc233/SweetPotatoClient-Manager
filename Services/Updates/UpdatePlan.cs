@@ -3,10 +3,11 @@ namespace SweetPotatoManager.Services.Updates;
 // SourcePath stays pinned to the published name even when the player adds .disabled.
 public sealed record Artifact(string Blob, string SourcePath, string Commit = "", long? Size = null,
     string? Id = null, string[]? Requires = null, string? Group = null, string? Sha256 = null,
-    string? Version = null, string[]? Mirrors = null);
+    string? Version = null, string[]? Mirrors = null, string? DisplayName = null);
 
 public sealed class Installation
 {
+    public List<GitNote> Notes { get; set; } = [];
     public string Revision { get; set; } = "";
     public string Applied { get; set; } = "";
     public Dictionary<string, Artifact> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -28,9 +29,42 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
             if (_status == value) return;
             _status = value;
             PropertyChanged?.Invoke(this, new(nameof(Status)));
+            PropertyChanged?.Invoke(this, new(nameof(VersionText)));
             PropertyChanged?.Invoke(this, new(nameof(CanCheck)));
+            PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
         }
     }
+    public List<GitNote> Notes { get; } = [];
+    private ComponentDetails? _info;
+    public ComponentDetails Info
+    {
+        get => _info ??= ComponentDetails.FromName(Name, Desired ?? Local);
+        set => _info = value;
+    }
+    public string Title => Info.Title;
+    public string VersionText => Info.Version + (!Planner.Disabled(Name) ? "" :
+        Kind == Change.Add && Status != "已完成" ? "   ·   新增后禁用" : "   ·   已禁用");
+    public string Initial => Title.Length == 0 ? "?" : System.Globalization.StringInfo.GetNextTextElement(Title);
+    public string Section => PairHint.Length > 0 ? "可能关联" : Personal ? "玩家自装" :
+        Kind == Change.Add && Review ? "新增 · 待确认" :
+        !Planner.Mod(Name) ? "配套文件" : Kind switch
+        {
+            Change.Add => "新增", Change.Disable => "禁用", Change.Restore => "恢复", _ => "需要确认"
+        };
+    public string StateLabel => Status.Length > 0 ? Status : Ignore != "" ? "已忽略" :
+        !Selectable ? Action : Selected ? "待" + Action : Personal ? "默认保留" : Review ? "待确认" : "未选择";
+    private double _percent;
+    public double Percent
+    {
+        get => _percent;
+        set
+        {
+            _percent = value;
+            PropertyChanged?.Invoke(this, new(nameof(Percent)));
+            PropertyChanged?.Invoke(this, new(nameof(ProgressHeight)));
+        }
+    }
+    public double ProgressHeight => Percent > 0 && Percent < 100 ? 3 : 0;
     public bool Review { get; init; }
     public bool Personal { get; init; }
     public string PairHint { get; set; } = "";
@@ -58,6 +92,7 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
             if (_selected == value) return;
             _selected = value;
             PropertyChanged?.Invoke(this, new(nameof(Selected)));
+            PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
         }
     }
     private string _ignore = "";
@@ -68,6 +103,7 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
         {
             _ignore = value;
             PropertyChanged?.Invoke(this, new(nameof(CanCheck)));
+            PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
         }
     }
     public bool CanCheck => Selectable && Ignore == "" && Status != "已完成";
@@ -104,6 +140,8 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
     public List<UpdateItem> Items { get; } = [];
     public Dictionary<string, Artifact> Inventory { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, Artifact> Matched { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<GitNote> Notes { get; } = [];
+    public List<GitNote> Overview { get; } = [];
     public string Note { get; set; } = "";
     public bool IsRelease => Mode is PlanMode.Update or PlanMode.Repair;
     public IEnumerable<UpdateItem> Selected => Items.Where(x => x.Selected && x.CanCheck);
