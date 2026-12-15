@@ -6,12 +6,13 @@ using SweetPotatoManager.Services.Git;
 namespace SweetPotatoManager.Services.Updates;
 
 public sealed record Snapshot(string Name, DateTimeOffset Time, bool IncludesMods, string Applied,
-    Dictionary<string, Artifact?> Files, Dictionary<string, Artifact> Managed);
+    Dictionary<string, Artifact?> Files, Dictionary<string, Artifact> Managed, string? Origin = null);
 public sealed record WriteStep(string Path, string? Original, string? Replacement);
-public sealed record Journal(string Revision, List<WriteStep> Steps, Snapshot? Before = null, string Action = "");
+public sealed record Journal(string Revision, List<WriteStep> Steps, Snapshot? Before = null, string Action = "",
+    string? RequestedState = null, Snapshot? After = null);
 public enum OperationResult { Committed, RolledBack, Pending, Failed }
 public sealed record Operation(DateTimeOffset Time, string Action, OperationResult Result, List<WriteStep> Steps,
-    string? Backup = null);
+    string? Backup = null, string? FromState = null, string? ToState = null, string? RequestedState = null);
 
 public sealed class UpdateStore
 {
@@ -294,18 +295,20 @@ public sealed class UpdateStore
             backup = Resolve(".sweetpotato/updates/history/" + name, true);
             if (committed) Save(backup, snapshot);
             var path = Resolve($".sweetpotato/updates/operations/{id:N}.json", true);
-            Save(path, new Operation(DateTimeOffset.Now, journal.Action,
-                committed ? OperationResult.Committed : OperationResult.RolledBack, journal.Steps, committed ? name : null));
+            var result = committed && journal.After != null ? Inventory(journal.After) : null;
+            Save(path, new Operation(journal.After?.Time ?? DateTimeOffset.Now, journal.Action,
+                committed ? OperationResult.Committed : OperationResult.RolledBack, journal.Steps, committed ? name : null,
+                snapshot.Origin, result, journal.RequestedState));
         }
         File.Delete(Pending);
         return backup;
     }
 
     public string Commit(Installation next, List<WriteStep> steps, Action<int, string> report,
-        Snapshot? before = null, string action = "")
+        Snapshot? before = null, string action = "", string? requestedState = null, Func<Snapshot>? verifyMods = null)
     {
         next.Revision = Guid.NewGuid().ToString("N");
-        var journal = new Journal(next.Revision, steps, before, action);
+        var journal = new Journal(next.Revision, steps, before, action, requestedState);
         Save(Pending, journal);
         try
         {
@@ -316,6 +319,15 @@ public sealed class UpdateStore
                     throw new IOException("应用前检测到外部修改 " + step.Path);
                 Write(step.Path, step.Replacement);
                 report(++index, step.Path);
+            }
+            if (verifyMods != null)
+            {
+                // Persist the verified result before the commit marker. Recovery can publish the
+                // same transition even if the process dies before Finish writes the audit event.
+                var result = verifyMods();
+                next.ModStateKey = StateKey(result);
+                journal = journal with { After = result };
+                Save(Pending, journal);
             }
             Save(State, next);
         }

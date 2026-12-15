@@ -9,9 +9,12 @@ public sealed record HistoryEntry(string Path, string Title, int Missing, int Re
     public bool CanEnable => Current && OnlyPath != null && Planner.Disabled(OnlyPath);
     public bool Enable { get; init; }
     public bool CanPreview => (!Current || CanEnable) && (OnlyPath == null || Missing == 0);
-    internal int AvailabilityRank => Current ? 3 : Missing > 0 ? 0 : Remote > 0 ? 1 : 2;
+    internal int AvailabilityRank => Current ? CanEnable ? 3 : 4 : Missing > 0 ? 0 : Remote > 0 ? 1 : 2;
     public DateTimeOffset Time { get; init; }
     public Artifact? File { get; init; }
+    public string? ComponentId { get; init; }
+    public string? Outcome { get; init; }
+    internal string? VerifiedPath { get; init; }
     public bool Complete { get; init; }
     public string Name { get; init; } = "";
     public int Count { get; init; }
@@ -38,12 +41,34 @@ public sealed partial class UpdateEngine
     public IReadOnlyList<HistoryEntry> History(string? onlyPath = null, HistoryView view = HistoryView.All, CancellationToken ct = default)
     {
         using var lease = _store.Lock();
-        var points = Points();
+        var context = onlyPath == null && view is HistoryView.All or HistoryView.Combinations
+            ? InspectCurrent(ct, record: false) : new HistoryContext();
+        return Evaluate(Points(), context, view, ct, onlyPath);
+    }
+
+    private sealed class HistoryContext
+    {
+        public string? Key { get; init; }
+        public Dictionary<string, Artifact>? Mods { get; init; }
+        public Dictionary<(string, string, string?), bool> Verified { get; } = [];
+    }
+
+    private HistoryContext InspectCurrent(CancellationToken ct, bool record)
+    {
+        if (_store.HasJournal) return new();
+        var state = _store.Current();
+        var mods = ScanMods(state, _ => { }, ct, record: false);
+        var snapshot = ModSnapshot(state, mods);
+        var key = record ? _store.Inventory(snapshot) : UpdateStore.StateKey(snapshot);
+        return new() { Key = key, Mods = mods };
+    }
+
+    private List<HistoryEntry> Evaluate(List<StoredPoint> points, HistoryContext context,
+        HistoryView view, CancellationToken ct, string? onlyPath = null)
+    {
         var library = view == HistoryView.Versions;
         var single = library || onlyPath != null;
-        var modCount = single || view == HistoryView.Configurations ? -1 : _store.Enumerate("mods").Count(Planner.Mod);
-        // Hash a given original once per view, never reuse an availability verdict across refreshes.
-        var verified = new Dictionary<(string, string, string?), bool>();
+        var verified = context.Verified;
         bool Matches(string full, Artifact file)
         {
             var key = (full, file.Blob, file.Sha256);
@@ -51,7 +76,11 @@ public sealed partial class UpdateEngine
                 verified[key] = ok = UpdateStore.Verified(full, file);
             return ok;
         }
-        var seen = new HashSet<string>();
+        bool MatchesLocal(string path, Artifact file) =>
+            context.Mods != null && Planner.Mod(path) && file.Sha256 == null
+                ? context.Mods.GetValueOrDefault(path)?.Blob == file.Blob : Matches(_store.Resolve(path), file);
+        var present = context.Mods?.ToLookup(x => x.Value.Blob, x => x.Key);
+        var first = points.Where(x => x.Key != null).GroupBy(x => x.Key!).ToDictionary(g => g.Key, g => g.Last());
         var versions = new Dictionary<string, HistoryEntry>();
         var list = new List<HistoryEntry>();
         foreach (var point in points)
@@ -59,28 +88,35 @@ public sealed partial class UpdateEngine
             var snapshot = point.Data;
             if (view == HistoryView.Configurations && snapshot.Name != "配置备份" ||
                 view == HistoryView.Combinations && !snapshot.IncludesMods) continue;
-            var unchanged = snapshot.IncludesMods && snapshot.Files.Count == modCount;
-            if (onlyPath == null && !library && point.Key != null && !seen.Add(point.Key)) continue;
+            var unchanged = point.Key != null && context.Key == point.Key;
+            if (!single && point.Key != null && first[point.Key] != point) continue;
             int missing = 0, remote = 0;
             foreach (var (path, item) in snapshot.Files)
             {
                 ct.ThrowIfCancellationRequested();
                 if (onlyPath != null && !Paths.Equals(onlyPath, path) || library && !Planner.Mod(path)) continue;
                 if (item == null) continue; // Absence belongs to an undo operation, never a file version.
-                var current = Matches(_store.Resolve(path), item);
+                var current = MatchesLocal(path, item);
                 unchanged &= current;
-                var offline = current || Matches(_store.ObjectPath(item.Blob), item) ||
-                    Planner.Mod(path) && Matches(_store.Resolve(Planner.Alternate(path)), item);
+                string? original = current ? _store.Resolve(path) :
+                    Matches(_store.ObjectPath(item.Blob), item) ? _store.ObjectPath(item.Blob) : null;
+                if (original == null && Planner.Mod(path))
+                {
+                    var local = present == null ? (MatchesLocal(Planner.Alternate(path), item) ? Planner.Alternate(path) : null) :
+                        present[item.Blob].FirstOrDefault(copy => MatchesLocal(copy, item));
+                    if (local != null) original = _store.Resolve(local);
+                }
+                var offline = original != null;
                 var download = !offline && UpdateStore.IsOid(item.Commit);
                 if (single)
                 {
                     // Prefer an installed copy, then a verified original, then a pinned download.
-                    var rank = current ? 3 : offline ? 2 : download ? 1 : 0;
+                    var rank = current ? Planner.Disabled(path) ? 3 : 4 : offline ? 2 : download ? 1 : 0;
                     if (versions.TryGetValue(item.Blob, out var prior) && prior.AvailabilityRank >= rank) continue;
                     var info = ComponentDetails.FromName(path, item);
                     var label = $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · {snapshot.Name} · {info.Version} · {item.Blob[..8]}";
                     versions[item.Blob] = new(point.Path, label, offline || download ? 0 : 1, download ? 1 : 0, path)
-                        { Checked = true, Current = current, File = item, Time = snapshot.Time, Name = snapshot.Name };
+                        { Checked = true, Current = current, File = item, VerifiedPath = original, Time = snapshot.Time, Name = snapshot.Name };
                 }
                 else if (download) remote++;
                 else if (!offline) missing++;
@@ -138,11 +174,17 @@ public sealed partial class UpdateEngine
                 ".sweetpotato/updates/history/" + Path.GetFileName(entry.Path), true)))
             throw new InvalidOperationException("恢复点不属于当前实例，请重新选择");
         var snapshot = UpdateStore.Load<Snapshot>(entry.Path);
+        if (entry.StateKey != null && (!snapshot.IncludesMods || UpdateStore.StateKey(snapshot) != entry.StateKey))
+            throw new InvalidDataException("恢复点已变更，请刷新历史记录");
         var state = _store.Current();
         var files = snapshot.Files.Where(x => entry.OnlyPath == null || Paths.Equals(entry.OnlyPath, x.Key)).ToDictionary(Paths);
-        if (entry.OnlyPath != null && files.Count == 0) throw new InvalidDataException("备份中没有此文件");
+        if (entry.OnlyPath != null && (files.Count == 0 || entry.File != null && files.Values.Single()?.Blob != entry.File.Blob))
+            throw new InvalidDataException("备份中没有此版本，请刷新历史记录");
         var plan = new UpdatePlan(_store.Root, state, entry.OnlyPath == null ? snapshot.Applied : state.Applied,
             snapshot.IncludesMods || files.Keys.Any(Planner.Mod) ? PlanMode.History : PlanMode.Config) { SnapshotEntry = entry };
+        if (plan.Mode == PlanMode.History && entry.OnlyPath == null)
+            plan.RequestedState = snapshot.IncludesMods ? snapshot : snapshot.Origin == null ? null :
+                Points().FirstOrDefault(x => x.Key == snapshot.Origin)?.Data;
         var inventory = plan.Mode == PlanMode.History ? ScanMods(state, report, ct) : new(Paths);
         if (snapshot.IncludesMods && entry.OnlyPath == null)
             foreach (var path in inventory.Keys) files.TryAdd(path, null);
@@ -164,10 +206,11 @@ public sealed partial class UpdateEngine
             ct.ThrowIfCancellationRequested();
             if (paired.Contains(path)) continue;
             var sourcePath = path;
-            var actual = _store.Read(path);
+            // Reuse the verified inventory for this preview. ApplyAsync rechecks all selected paths.
+            var actual = Planner.Mod(path) ? inventory.GetValueOrDefault(path) : _store.Read(path);
             if (desired != null && actual == null && Planner.Mod(path) &&
                 inventory.TryGetValue(Planner.Alternate(path), out var alt) &&
-                (entry.OnlyPath == null || alt.Blob == desired.Blob) &&
+                alt.Blob == desired.Blob &&
                 files.GetValueOrDefault(Planner.Alternate(path)) == null)
             {
                 sourcePath = Planner.Alternate(path);
@@ -178,7 +221,7 @@ public sealed partial class UpdateEngine
             var unavailable = false;
             if (desired != null && !UpdateStore.Verified(_store.ObjectPath(desired.Blob), desired))
             {
-                if (available[desired.Blob].FirstOrDefault() is { } existing)
+                if (available[desired.Blob].FirstOrDefault(p => UpdateStore.Verified(_store.Resolve(p), desired)) is { } existing)
                     _store.Preserve(existing, desired);
                 else unavailable = !UpdateStore.IsOid(desired.Commit);
             }
@@ -192,16 +235,42 @@ public sealed partial class UpdateEngine
             plan.Items.Add(new()
             {
                 Kind = unavailable ? Change.Unavailable : desired == null ?
-                    Planner.Mod(path) ? Change.Disable : Change.Remove : Change.Restore,
+                    Planner.Mod(path) && !Planner.Disabled(path) ? Change.Disable : Change.Remove : Change.Restore,
                 Before = actual == null ? null : sourcePath, OldKey = oldKey,
                 After = desired == null ? null : path, Desired = desired, Managed = managed, Local = actual,
                 Review = extra, Selected = !unavailable && !extra,
-                Reason = unavailable ? "原文件已删除，且没有缓存或远程来源" : extra ? "快照以外的 Mod，勾选后禁用" :
+                Reason = unavailable ? "原文件已删除，且没有缓存或远程来源" :
+                    extra && Planner.Disabled(path) ? "组合之外的已禁用 Mod，勾选后移入历史" :
+                    extra ? "组合之外的 Mod，勾选后禁用" :
                     desired == null ? "移入历史以恢复原状" : "将先备份当前版本"
             });
         }
         plan.Note = (entry.Enable ? "重新启用 · " : "") + entry.Title + (entry.OnlyPath == null ? "" : " · 仅此文件 " + entry.OnlyPath);
         ComponentDetails.Load(plan, _store, ct);
+        if (plan.Mode == PlanMode.History) FindRestoreOverlaps(plan, entry.ComponentId, ct);
+        if (snapshot.IncludesMods && entry.OnlyPath == null)
+            plan.Note += " · 仅在文件组合完全一致时切换至目标。保留额外 Mod 或部分恢复将按实际结果记录。";
         return plan;
+    }
+
+    // Match verified content or an explicit Mod ID. Keep all files independently selectable.
+    private void FindRestoreOverlaps(UpdatePlan plan, string? componentId, CancellationToken ct)
+    {
+        var targets = plan.Items.Where(x => x.Kind == Change.Restore && Planner.Mod(x.Name) &&
+            !Planner.Disabled(x.Name)).ToList();
+        if (targets.Count == 0) return;
+        var byBlob = targets.ToLookup(x => x.Desired!.Blob);
+        var byId = targets.ToLookup(x => x.Desired!.Id ?? componentId ?? x.Info.Id ?? "", Paths);
+        var needIds = byId.Any(x => !string.IsNullOrWhiteSpace(x.Key));
+        foreach (var (path, local) in plan.Inventory)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Planner.Disabled(path)) continue;
+            var id = needIds ? local.Id ?? ComponentDetails.ReadJar(_store.Resolve(path), new("", ""), readIcon: false).Id : null;
+            var matches = byBlob[local.Blob];
+            if (!string.IsNullOrWhiteSpace(id)) matches = matches.Union(byId[id]);
+            foreach (var target in matches)
+                if (!Paths.Equals(path, target.Before)) target.ExistingCopies.Add(path);
+        }
     }
 }

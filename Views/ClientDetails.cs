@@ -105,6 +105,8 @@ public sealed partial class ClientPage
         Add("查看详情", Symbol.View, (_, _) => OpenDetail(row, button, 0));
         if (row.HasNotes) Add("版本说明", Symbol.Document, (_, _) => OpenDetail(row, button, 1));
         Add("查看此项历史", Symbol.Clock, (_, _) => OpenDetail(row, button, 2));
+        if (Planner.Mod(row.Name) && _returnTo == null && AppServices.MainWindow is MainWindow window)
+            Add("在时间线查看版本", Symbol.List, (_, _) => window.ShowVersions(row.Counterpart?.Before ?? row.Name));
         if (row.CanCheck && row.Counterpart != null)
             Add(row.SingleLabel + "…", Symbol.Accept, async (_, _) => await ConfirmAsync([row], "仅此一项", button));
         if (_plan is { Mode: PlanMode.Update } plan && row.Selectable)

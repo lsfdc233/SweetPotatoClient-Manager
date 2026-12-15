@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace SweetPotatoManager.Services.Updates;
 
-public sealed record ComponentDetails(string Title, string Version, byte[]? Icon = null)
+public sealed record ComponentDetails(string Title, string Version, byte[]? Icon = null, string? Id = null)
 {
     public static void Load(UpdatePlan plan, UpdateStore store, CancellationToken ct)
     {
@@ -19,15 +19,7 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
             {
                 var path = item.Before != null && item.Local?.Blob == artifact.Blob
                     ? store.Resolve(item.Before) : store.ObjectPath(artifact.Blob);
-                if (File.Exists(path))
-                {
-                    try { info = FromJar(path, info); }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
-                        JsonException or InvalidOperationException or ArgumentException or RegexMatchTimeoutException)
-                    {
-                        // Labels and icons are optional. Never make an unreadable descriptor block recovery.
-                    }
-                }
+                info = ReadJar(path, info);
             }
             item.Info = info;
         }
@@ -62,7 +54,19 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
             string.IsNullOrWhiteSpace(version) ? "版本未知" : version);
     }
 
-    private static ComponentDetails FromJar(string path, ComponentDetails fallback)
+    internal static ComponentDetails ReadJar(string path, ComponentDetails fallback, bool readIcon = true)
+    {
+        if (!File.Exists(path)) return fallback;
+        try { return FromJar(path, fallback, readIcon); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            JsonException or InvalidOperationException or ArgumentException or RegexMatchTimeoutException)
+        {
+            // Optional descriptors must never block recovery.
+            return fallback;
+        }
+    }
+
+    private static ComponentDetails FromJar(string path, ComponentDetails fallback, bool readIcon)
     {
         using var zip = ZipFile.OpenRead(path);
         string? Text(string entry)
@@ -72,7 +76,7 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
             using var reader = new StreamReader(stream);
             return reader.ReadToEnd();
         }
-        string? title = null, version = null, logo = null;
+        string? title = null, version = null, logo = null, id = null;
         if ((Text("META-INF/neoforge.mods.toml") ?? Text("META-INF/mods.toml")) is { } toml)
         {
             var block = toml.Split("[[mods]]", StringSplitOptions.None);
@@ -85,6 +89,7 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
                         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
                     return match.Success ? match.Groups[1].Value : null;
                 }
+                id = Value("modId");
                 title = Value("displayName");
                 version = Value("version");
                 logo = Value("logoFile");
@@ -94,6 +99,7 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.TryGetProperty("id", out var identifier)) id = identifier.GetString();
             if (root.TryGetProperty("name", out var name)) title = name.GetString();
             if (root.TryGetProperty("version", out var v)) version = v.GetString();
             if (root.TryGetProperty("icon", out var image))
@@ -107,13 +113,13 @@ public sealed record ComponentDetails(string Title, string Version, byte[]? Icon
             version = Text("META-INF/MANIFEST.MF")?.Split('\n')
                 .FirstOrDefault(x => x.StartsWith("Implementation-Version: "))?[24..].Trim();
         byte[]? icon = null;
-        if (logo != null && zip.GetEntry(logo.TrimStart('/')) is { Length: > 0 and <= 524288 } entry)
+        if (readIcon && logo != null && zip.GetEntry(logo.TrimStart('/')) is { Length: > 0 and <= 524288 } entry)
         {
             using var stream = entry.Open();
             icon = new byte[entry.Length];
             stream.ReadExactly(icon);
         }
         return new(string.IsNullOrWhiteSpace(title) ? fallback.Title : title,
-            string.IsNullOrWhiteSpace(version) ? fallback.Version : version, icon);
+            string.IsNullOrWhiteSpace(version) ? fallback.Version : version, icon, id);
     }
 }

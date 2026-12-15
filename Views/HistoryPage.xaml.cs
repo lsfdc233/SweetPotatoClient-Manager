@@ -1,52 +1,72 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SweetPotatoManager.Services;
 using SweetPotatoManager.Services.Updates;
 
 namespace SweetPotatoManager.Views;
 
-public sealed record HistoryRow(string Title, string Summary, string When, string Icon, bool Warning = false,
-    TimelineGroup? Group = null, TimelineEvent? Event = null, HistoryEntry? Entry = null,
-    bool Child = false, bool Open = false)
-{
-    public string Chevron => Group == null ? "\uE76C" : Open ? "\uE70E" : "\uE70D";
-    public Visibility Alert => Warning ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility Normal => Warning ? Visibility.Collapsed : Visibility.Visible;
-    public Thickness Indent => new(Child ? 24 : 0, 0, 0, 0);
-}
-
 public sealed partial class HistoryPage : Page
 {
     private readonly ManagerContext _context = AppServices.RequireContext();
-    private readonly HashSet<long> _expanded = [];
-    private readonly double[] _offsets = new double[4];
+    private readonly HashSet<string> _expanded = [];
+    private readonly Dictionary<string, int> _displayed = [];
+    private HistoryFilter? _shown;
+    private Location? _unfiltered;
     private UpdateEngine? _engine;
     private CancellationTokenSource? _cancel;
     private bool Busy => _cancel != null;
-    private int _tab;
     private HistoryTimeline? _timeline;
-    private List<HistoryRow> _records = [];
-    private HistoryEntry? _target;
     private string Root => _context.State.ClientPath;
+    private bool _setting;
+    private int _render;
+    private string? _incoming;
+    private readonly Stack<Location> _previous = [];
+    private Location? _return;
+    private sealed record Location(HistoryFilter Filter, string? Key, double Y, double Offset, bool Focus, string? FilePath = null);
+    private static readonly int[] Days = [0, 1, 7, 30];
 
     public HistoryPage()
     {
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+        // Direct input takes precedence over delayed virtualized-list positioning.
+        AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, _) => _render++), true);
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => _render++), true);
+        AddHandler(KeyDownEvent, new KeyEventHandler((_, _) => _render++), true);
         Loaded += async (_, _) =>
         {
             if (!_context.State.Client.Exists || !Directory.Exists(Root))
             {
+                Current.Text = "";
                 Empty.Text = "请先在安装页选择游戏实例。";
                 Body.IsHitTestVisible = false;
                 return;
             }
             _engine ??= new(Root, new RepositoryService());
-            await ShowTab(_tab);
+            if (_incoming is { } path)
+            {
+                _incoming = null;
+                _return = null;
+                _previous.Clear();
+                SetFilter(new(path, EventType.Version));
+            }
+            await Refresh(_return);
+            _return = null;
         };
-        Unloaded += (_, _) => SavePosition();
+    }
+
+    protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        _incoming = e.Parameter as string;
+    }
+
+    protected override void OnNavigatingFrom(Microsoft.UI.Xaml.Navigation.NavigatingCancelEventArgs e)
+    {
+        _return ??= Capture();
+        base.OnNavigatingFrom(e);
     }
 
     private static TextBlock Paragraph(string text, int size = 14) => new()
@@ -60,9 +80,8 @@ public sealed partial class HistoryPage : Page
         using var cancel = new CancellationTokenSource();
         _cancel = cancel;
         _context.State.Busy = true;
-        foreach (var button in Tabs.Children.OfType<ToggleButton>()) button.IsEnabled = false;
-        List.IsEnabled = false;
-        Error.Visibility = Visibility.Collapsed;
+        List.IsEnabled = Tools.IsHitTestVisible = false;
+        Error.Visibility = CollapseAll.Visibility = Visibility.Collapsed;
         Bar.Visibility = Cancel.Visibility = Visibility.Visible;
         try
         {
@@ -74,7 +93,7 @@ public sealed partial class HistoryPage : Page
         }
         catch (Exception ex)
         {
-            Error.Text = ex is OperationCanceledException ? "读取已取消，可点击刷新。" : "操作未完成 · " + ex.Message;
+            Error.Text = ex is OperationCanceledException ? "已取消，可点击刷新。" : "操作未完成 · " + ex.Message;
             Error.Visibility = Visibility.Visible;
             Footer.Text = "";
         }
@@ -82,232 +101,234 @@ public sealed partial class HistoryPage : Page
         {
             _cancel = null;
             _context.State.Busy = false;
-            foreach (var button in Tabs.Children.OfType<ToggleButton>()) button.IsEnabled = true;
-            List.IsEnabled = true;
+            List.IsEnabled = Tools.IsHitTestVisible = true;
             Bar.Visibility = Cancel.Visibility = Visibility.Collapsed;
+            CollapseAll.Visibility = Visibility.Visible;
         }
     }
 
-    private static ScrollViewer? Scroller(DependencyObject node)
+    private async Task Refresh(Location? resume = null)
     {
-        if (node is ScrollViewer viewer) return viewer;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-            if (Scroller(VisualTreeHelper.GetChild(node, i)) is { } child) return child;
-        return null;
-    }
-
-    private void SavePosition()
-    {
-        if (Scroller(List) is { } scroll) _offsets[_tab] = scroll.VerticalOffset;
-    }
-
-    private Task ShowTab(int tab) => Work(async (_, ct) =>
-    {
-        _tab = tab;
-        foreach (var button in Tabs.Children.OfType<ToggleButton>())
-            button.IsChecked = (string)button.Tag == tab.ToString();
-        Search.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
-        Description.Text = tab switch
+        await Work(async (_, ct) =>
         {
-            0 => "运行与操作按时间排列。展开连续记录，选择单次运行查看依据。",
-            1 => "相同的 Mod 组合只列一次。要撤销单次操作，请从时间线选择记录。",
-            2 => "相同内容只列一次。选择版本可查看文件并预览单项恢复。",
-            _ => "每次备份单独保留，可在更新中心选择要还原的配置文件。"
-        };
-        Details.IsPaneOpen = false;
-        List.ItemsSource = null;
-        Empty.Text = "";
-        Footer.Text = tab == 0 ? "正在读取本实例的运行记录…" : "正在核对历史原件…";
-        if (tab == 0)
-        {
-            _timeline = await Task.Run(() => _engine!.Timeline(ct), ct);
-            RenderTimeline();
-        }
-        else
-        {
-            _records = await Task.Run(() =>
+            Footer.Text = "正在核对 Mod 组合与历史原件…";
+            var timeline = await Task.Run(() => _engine!.Timeline(ct), ct);
+            _timeline = timeline;
+            Current.Text = timeline.Current is { } point ? $"当前组合 · {point.Count} 个 Mod 文件" : "当前组合待核对";
+            Locate.Visibility = timeline.Current == null ? Visibility.Collapsed : Visibility.Visible;
+            var good = timeline.Scan.Runs.FirstOrDefault(x => x.Result == RunResult.Success);
+            LastGood.Visibility = good == null ? Visibility.Collapsed : Visibility.Visible;
+            LastGood.Content = good == null ? "" : $"最近启动成功  {good.End.LocalDateTime:MM-dd HH:mm}";
+            if (timeline.Scan.Skipped.Count > 0)
             {
-                var view = tab switch { 1 => HistoryView.Combinations, 2 => HistoryView.Versions, _ => HistoryView.Configurations };
-                var entries = _engine!.History(view: view, ct: ct);
-                return entries.Select(PointRow).ToList();
-            }, ct);
-            RenderRecords();
-        }
-        RestorePosition(_offsets[_tab]);
-    });
-
-    private void RestorePosition(double offset)
-    {
-        List.UpdateLayout();
-        Scroller(List)?.ChangeView(null, offset, null, true);
+                Error.Visibility = Visibility.Visible;
+                Error.Text = $"有 {timeline.Scan.Skipped.Count} 项无法读取 · " + string.Join("、", timeline.Scan.Skipped.Take(3));
+            }
+        });
+        if (_timeline != null) Render(resume);
     }
 
-    private static HistoryRow PointRow(HistoryEntry entry)
+    private HistoryFilter Filter => new(Search.Text.Trim(), (EventType)Math.Max(0, Kinds.SelectedIndex),
+        ErrorsOnly.IsChecked == true, CanRestore.IsChecked == true, LocalOnly.IsChecked == true, Days[Math.Max(0, Period.SelectedIndex)]);
+
+    private void SetFilter(HistoryFilter filter)
     {
-        var when = entry.Time.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss");
-        if (entry.OnlyPath is { } path && entry.File is { } file)
-        {
-            var info = ComponentDetails.FromName(path, file);
-            return new(info.Title, $"{info.Version} · {entry.Availability} · {file.Blob[..8]}" +
-                (Planner.Disabled(path) ? " · 禁用路径" : ""), when, "\uE8F1", entry.Missing > 0, Entry: entry);
-        }
-        var name = entry.Complete ? "Mod 组合" : entry.Name == "配置备份" ? "配置备份" : "局部回退";
-        return new($"{name} · {entry.Count} 个文件", entry.Availability, when,
-            entry.Complete ? "\uE81C" : "\uE74E", entry.Missing > 0, Entry: entry);
+        _setting = true;
+        Search.Text = filter.Search;
+        Kinds.SelectedIndex = (int)filter.Type;
+        ErrorsOnly.IsChecked = filter.Errors;
+        CanRestore.IsChecked = filter.Restorable;
+        LocalOnly.IsChecked = filter.Offline;
+        Period.SelectedIndex = Array.IndexOf(Days, filter.Days);
+        _setting = false;
     }
 
-    private void RenderRecords()
+    private static string DateLabel(DateTime date)
     {
-        var query = Search.Text.Trim();
-        var rows = _records.Where(x => _tab != 2 || query.Length == 0 ||
-            $"{x.Title} {x.Summary} {x.Entry?.OnlyPath} {x.Entry?.File?.Blob}".Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
-        List.ItemsSource = rows;
-        Empty.Text = rows.Count > 0 ? "" : _tab == 2 && query != "" ? "没有匹配的版本" : "暂无记录";
-        Footer.Text = $"{rows.Count} 项 · 仅预览差异，确认恢复后才会修改游戏文件。";
+        var prefix = (DateTime.Today - date).Days switch { 0 => "今天 · ", 1 => "昨天 · ", _ => "" };
+        return prefix + date.ToString(date.Year == DateTime.Today.Year ? "M 月 d 日" : "yyyy 年 M 月 d 日");
     }
 
-    private static string Stamp(TimelineEvent item) => (item.Run?.Estimated == true ? "约 " : "") +
-        item.Time.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss");
-
-    private static HistoryRow EventRow(TimelineEvent item, bool nested = false) => new(item.Title, item.Summary,
-        Stamp(item), item.Run == null ? item.Title.Contains("备份") ? "\uE74E" : "\uE895" :
-        item.Run.Result == RunResult.Success ? "\uE73E" : "\uE9CE", item.Warning, Event: item, Child: nested);
-
-    private void RenderTimeline()
+    private void Render(Location? resume = null)
     {
-        if (_timeline == null) return;
+        if (_timeline == null || _setting || Busy) return;
+        var filter = Filter;
+        if (_shown == new HistoryFilter() && filter != _shown)
+            _unfiltered = Capture() with { Filter = _shown };
+        if (filter == new HistoryFilter() && _shown != filter) resume ??= _unfiltered;
+        _shown = filter;
+        var groups = _timeline.Filter(filter);
         var rows = new List<HistoryRow>();
-        foreach (var group in _timeline.Groups)
+        for (var i = 0; i < groups.Count; i++)
         {
-            var first = group.Events[0];
-            if (!group.Multiple) { rows.Add(EventRow(first)); continue; }
-            var open = _expanded.Contains(first.Time.UtcTicks);
-            var oldest = group.Events[^1];
-            var start = oldest.Run!.Start.LocalDateTime;
-            var span = (oldest.Run.Estimated ? "约 " : "") + $"{start:yyyy-MM-dd HH:mm:ss} – " + (start.Date == first.Time.LocalDateTime.Date
-                ? first.Time.LocalDateTime.ToString("HH:mm:ss") : Stamp(first));
-            rows.Add(new(group.Title, group.Summary, span, "\uE73E", first.Warning, Group: group, Open: open));
-            if (open) rows.AddRange(group.Events.Select(x => EventRow(x, true)));
+            var date = groups[i].Events[0].Time.LocalDateTime.Date;
+            var day = i == 0 || groups[i - 1].Events[0].Time.LocalDateTime.Date != date ? DateLabel(date) : "";
+            var last = i == groups.Count - 1 || groups[i + 1].Events[0].Time.LocalDateTime.Date != date;
+            rows.Add(new(this, groups[i], day, Last: last));
         }
+        Previous.Visibility = _previous.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Clear.Visibility = filter == new HistoryFilter() ? Visibility.Collapsed : Visibility.Visible;
+        var count = new[] { filter.Errors, filter.Restorable, filter.Offline, filter.Days > 0 }.Count(x => x);
+        FilterCount.Text = count > 0 ? $"筛选 {count}" : "筛选";
+        Empty.Text = rows.Count == 0 ? "没有符合条件的历史记录" : "";
+        Footer.Text = $"{groups.Sum(g => g.Events.Count)} 条记录  ·  " +
+            (filter.Type == EventType.Version ? "时间为记录版本的时间，恢复前会重新核对。" : "仅在本机分析。时间相邻不代表因果关系。");
         List.ItemsSource = rows;
-        Empty.Text = rows.Count > 0 ? "" : "暂无可识别的运行或操作记录";
-        var scan = _timeline.Scan;
-        Footer.Text = $"本实例 · {scan.Runs.Count} 次运行 · 仅在本机分析。时间相邻不代表因果关系。";
-        if (scan.Skipped.Count > 0)
+        var version = ++_render;
+        if (resume == null) Scroller?.ChangeView(null, 0, null, true);
+        else Restore(resume, version);
+    }
+
+    internal static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
         {
-            Error.Visibility = Visibility.Visible;
-            Error.Text = $"有 {scan.Skipped.Count} 项无法读取 · " + string.Join("、", scan.Skipped.Take(3));
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) yield return match;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
         }
     }
 
-    private void RowClicked(object sender, ItemClickEventArgs e) => Open((HistoryRow)e.ClickedItem);
+    private ScrollViewer? Scroller => Descendants<ScrollViewer>(List).FirstOrDefault();
+    private double Y(FrameworkElement node) => node.TransformToVisual(List).TransformPoint(new(0, 0)).Y;
+    private static Button? FileButton(TimelineNode node, string? path) => path == null ? null :
+        Descendants<Button>(node).FirstOrDefault(b => b.Tag as string == path);
 
-    private void Open(HistoryRow row)
+    private Location Capture(string? key = null, string? path = null)
     {
-        if (row.Group is { } group)
-        {
-            var key = group.Events[0].Time.UtcTicks;
-            SavePosition();
-            if (!_expanded.Add(key)) _expanded.Remove(key);
-            RenderTimeline();
-            RestorePosition(_offsets[0]);
-            return;
-        }
-        _target = row.Entry ?? row.Event?.Target;
-        DetailTitle.Text = row.Title;
-        var body = DetailBody.Children;
-        body.Clear();
-        body.Add(Paragraph(row.When, 13));
-        body.Add(Paragraph(row.Summary, 15));
-        if (row.Event?.Run is { } run)
-        {
-            body.Add(Paragraph($"记录范围  {run.Start.LocalDateTime:MM-dd HH:mm:ss} – {run.End.LocalDateTime:MM-dd HH:mm:ss}" +
-                (run.Estimated ? " · 日期按文件时间估算" : ""), 13));
-            body.Add(Paragraph(_target == null ? "未确认当时的 Mod 组合，无法据此指定恢复点。" :
-                "已记录管理器启动前的 Mod 组合。此记录不能证明该组合在其他场景中可用。"));
-            if (row.Event.Changes.Length > 0)
-            {
-                body.Add(Paragraph("此前操作 · 仅供核对时间", 16));
-                body.Add(Paragraph(string.Join("\n", row.Event.Changes), 13));
-            }
-            body.Add(Paragraph("判断依据", 16));
-            var preview = run.Evidence.Take(2).ToList();
-            body.Add(Paragraph(preview.Count == 0 ? "未找到明确的状态标记。" : string.Join("\n\n", preview), 13));
-            if (run.Evidence.Length > 2)
-                body.Add(new Expander { Header = $"更多原文（{run.Evidence.Length - 2} 条）",
-                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Content = Paragraph(string.Join("\n\n", run.Evidence.Skip(2)), 12) });
-            body.Add(Paragraph("日志来源", 16));
-            foreach (var source in run.Sources)
-            {
-                if (source == "管理器启动记录") { body.Add(Paragraph(source, 13)); continue; }
-                var link = new HyperlinkButton { Content = Paragraph(source, 12), Padding = new Thickness(0),
-                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
-                ((TextBlock)link.Content).IsTextSelectionEnabled = false;
-                ToolTipService.SetToolTip(link, "在文件夹中定位原始日志");
-                link.Click += async (_, _) =>
-                {
-                    try
-                    {
-                        var path = new UpdateStore(Root).Resolve(source);
-                        if (!File.Exists(path)) throw new IOException("日志已轮转，请刷新记录。");
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe",
-                            $"/select,\"{path}\"") { UseShellExecute = true });
-                    }
-                    catch (Exception ex) { await UiHelpers.ShowAsync(XamlRoot, "无法定位日志", ex.Message); }
-                };
-                body.Add(link);
-            }
-        }
-        else if (row.Event is { } operation)
-        {
-            body.Add(Paragraph("涉及文件", 16));
-            body.Add(Paragraph(string.Join("\n", operation.Changes), 13));
-        }
-        else if (row.Entry is { } point)
-        {
-            body.Add(Paragraph("来源 · " + point.Name, 13));
-            if (point.File != null)
-                body.Add(Paragraph($"{point.OnlyPath}\n\nGit Blob\n{point.File.Blob}", 13));
-            else if (point.StateKey != null)
-                body.Add(Paragraph("组合标识  " + point.StateKey[..12], 13));
-        }
-        Preview.Visibility = _target?.CanPreview == true ? Visibility.Visible : Visibility.Collapsed;
-        Preview.Content = _target?.CanEnable == true ? "预览重新启用" : row.Event is { Run: null, Title: not "配置备份" } ? "预览回退" : "在更新中心预览恢复";
-        DetailScroll.ChangeView(null, 0, null, true);
-        Details.IsPaneOpen = true;
+        var nodes = Descendants<TimelineNode>(List).Where(x => x.Row != null && x.ActualHeight > 0);
+        var node = key == null ? nodes.Where(x => Y(x) >= 0 && Y(x) < List.ActualHeight).MinBy(Y) :
+            nodes.FirstOrDefault(x => x.Row!.Key == key);
+        FrameworkElement? anchor = node == null ? null : FileButton(node, path) ?? (FrameworkElement)node;
+        return new(Filter, node?.Row?.Key, anchor == null ? 0 : Y(anchor), Scroller?.VerticalOffset ?? 0, key != null, path);
     }
 
-    private void PreviewClicked(object sender, RoutedEventArgs e)
+    private async void Restore(Location location, int version)
     {
-        if (_target?.CanPreview != true || Busy || AppServices.MainWindow is not MainWindow window) return;
-        Details.IsPaneOpen = false;
-        SavePosition();
-        window.PreviewRestore(_target with { Enable = _target.CanEnable });
+        // Layout and virtualized containers may settle on different dispatcher turns.
+        await Task.Yield();
+        if (!IsLoaded || _render != version || Scroller is not { } scroll) return;
+        List.UpdateLayout();
+        var row = List.Items.OfType<HistoryRow>().FirstOrDefault(x => x.Key == location.Key ||
+            x.Group.Events.Any(item => item.Id == location.Key));
+        if (row == null) { scroll.ChangeView(null, location.Offset, null, true); return; }
+        List.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+        foreach (var wait in new[] { 35, 240 })
+        {
+            await Task.Delay(wait);
+            if (!IsLoaded || _render != version) return;
+            List.UpdateLayout();
+            var node = Descendants<TimelineNode>(List).FirstOrDefault(x => x.Row?.Key == location.Key);
+            if (node == null) continue;
+            var button = FileButton(node, location.FilePath);
+            if (location.Focus && wait == 35)
+            {
+                if (button != null) button.Focus(FocusState.Programmatic);
+                else node.FocusHeader();
+            }
+            scroll.ChangeView(null, Math.Max(0, scroll.VerticalOffset + Y(button ?? (FrameworkElement)node) - location.Y), null, true);
+        }
+    }
+
+    internal bool IsOpen(string key) => _expanded.Contains(key);
+    internal int Displayed(string key) => _displayed.GetValueOrDefault(key);
+    internal void RememberCount(string key, int count) => _displayed[key] = count;
+
+    internal async void Toggle(TimelineNode node, string key, bool open)
+    {
+        if (open) _expanded.Add(key);
+        else _expanded.Remove(key);
+        var version = ++_render;
+        var top = Y(node);
+        if (top < 0 || top >= List.ActualHeight || Scroller is not { } scroll) return;
+        var offset = scroll.VerticalOffset;
+        await Task.Delay(35);
+        if (!IsLoaded || _render != version || node.Row?.Key != key || !node.IsLoaded) return;
+        var delta = Y(node) - top;
+        if (Math.Abs(delta) > 1 && Math.Abs(scroll.VerticalOffset - offset) > 1)
+            scroll.ChangeView(null, Math.Max(0, scroll.VerticalOffset + delta), null, true);
+    }
+
+    private void Jump(string? id, string? origin = null)
+    {
+        if (id == null || Busy || _timeline == null) return;
+        var group = _timeline.Groups.FirstOrDefault(x => x.Events.Any(item => item.Id == id));
+        if (group == null) return;
+        _previous.Push(Capture(origin));
+        SetFilter(new());
+        if (group.Multiple)
+        {
+            _expanded.Add(group.Id);
+            var index = group.Events.FindIndex(x => x.Id == id);
+            RememberCount(group.Id, Math.Max(Displayed(group.Id), index + 1));
+        }
+        _expanded.Add(id);
+        Render(new(Filter, id, 4, 0, true));
+    }
+
+    private void LocateClicked(object sender, RoutedEventArgs e) => Jump(_timeline?.Groups.SelectMany(g => g.Events)
+        .FirstOrDefault(x => x.Type == EventType.Combination && x.Target?.Current == true)?.Id);
+
+    private void LocateGood(DateTimeOffset before, string? origin = null) => Jump(_timeline?.Groups.SelectMany(g => g.Events)
+        .FirstOrDefault(x => x.Time < before && x.Run?.Result == RunResult.Success)?.Id, origin);
+    private void LastGoodClicked(object sender, RoutedEventArgs e) => LocateGood(DateTimeOffset.MaxValue);
+
+    private void PreviousClicked(object sender, RoutedEventArgs e)
+    {
+        if (Busy || !_previous.TryPop(out var previous)) return;
+        SetFilter(previous.Filter);
+        Render(previous);
+    }
+
+    private void ShowVersions(string path, string key)
+    {
+        _previous.Push(Capture(key, path));
+        SetFilter(new(path, EventType.Version));
+        Render();
+    }
+
+    private void Preview(HistoryEntry entry, string key)
+    {
+        if (!entry.CanPreview || Busy || AppServices.MainWindow is not MainWindow window) return;
+        _return = Capture(key);
+        window.PreviewRestore(entry with { Enable = entry.CanEnable });
     }
 
     private void BodySizeChanged(object sender, SizeChangedEventArgs e)
     {
-        Body.Padding = new Thickness(e.NewSize.Width < 520 ? 12 : 26, 20, e.NewSize.Width < 520 ? 12 : 26, 12);
-        Tabs.Width = Math.Max(0, e.NewSize.Width - Body.Padding.Left * 2);
-        Details.OpenPaneLength = Math.Min(440, e.NewSize.Width);
+        var narrow = e.NewSize.Width < 570;
+        Body.Padding = new Thickness(narrow ? 12 : 28, 18, narrow ? 12 : 28, 12);
+        Grid.SetRow(LastGood, narrow ? 1 : 0);
+        Grid.SetColumn(LastGood, narrow ? 0 : 1);
+        Search.PlaceholderText = narrow ? "搜索历史" : "搜索历史、Mod 名称、ID 或文件名";
     }
-    private void CloseClicked(object sender, RoutedEventArgs e) => Details.IsPaneOpen = false;
-    private void CancelClicked(object sender, RoutedEventArgs e) => _cancel?.Cancel();
-    private void SearchChanged(object sender, TextChangedEventArgs e)
+
+    private void CollapseClicked(object sender, RoutedEventArgs e)
     {
-        if (_tab == 2 && !Busy) { _offsets[2] = 0; RenderRecords(); }
+        var resume = Capture();
+        _expanded.Clear();
+        _displayed.Clear();
+        Render(resume);
     }
+
+    private void ClearClicked(object sender, RoutedEventArgs e)
+    {
+        FilterMenu.Hide();
+        SetFilter(new());
+        Render();
+    }
+
+    private void FilterChanged()
+    {
+        if (!_setting && _timeline != null && _shown != Filter) Render();
+    }
+
+    private void FilterClicked(object sender, RoutedEventArgs e) => FilterChanged();
+    private void KindChanged(object sender, SelectionChangedEventArgs e) => FilterChanged();
+    private void SearchChanged(object sender, TextChangedEventArgs e) => FilterChanged();
+    private void CancelClicked(object sender, RoutedEventArgs e) => _cancel?.Cancel();
     private async void RefreshClicked(object sender, RoutedEventArgs e)
     {
-        if (Busy) return;
-        SavePosition();
-        await ShowTab(_tab);
-    }
-    private async void TabClicked(object sender, RoutedEventArgs e)
-    {
-        if (Busy) return;
-        SavePosition();
-        await ShowTab(int.Parse((string)((ToggleButton)sender).Tag));
+        if (!Busy) await Refresh(Capture());
     }
 }

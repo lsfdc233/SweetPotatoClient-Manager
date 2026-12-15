@@ -42,6 +42,11 @@ public sealed partial class HistoryPage
             var count = await Task.Run(() => _engine.Backup(selection[0], selection[1], selection[2], report, ct), ct);
             _context.AddLog($"已备份 {count} 个配置文件");
         });
-        if (Error.Visibility != Visibility.Visible) await ShowTab(3);
+        if (Error.Visibility != Visibility.Visible)
+        {
+            _previous.Push(Capture());
+            SetFilter(new(Type: EventType.Backup));
+            await Refresh();
+        }
     }
 }

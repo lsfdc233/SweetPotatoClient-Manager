@@ -53,6 +53,7 @@ try
         return;
     }
     HistoryTests.Run(Path.Combine(root,"history-tests"), Check);
+    await TimelineTests.Run(Path.Combine(root,"timeline-tests"), Check);
     string a = new('a', 40), b = new('b', 40);
     var remote = new Fake(b);
     var store = new UpdateStore(root);
@@ -341,13 +342,15 @@ try
     using (var zip = System.IO.Compression.ZipFile.Open(store.Resolve("mods/meta.jar"), System.IO.Compression.ZipArchiveMode.Create))
     {
         using (var output = new StreamWriter(zip.CreateEntry("META-INF/neoforge.mods.toml").Open()))
-            output.WriteLine("[[mods]]\ndisplayName=\"Readable Name\"\nversion=\"3.0.2\"\nlogoFile=\"icon.png\"");
+            output.WriteLine("[[mods]]\nmodId=\"readable_mod\"\ndisplayName=\"Readable Name\"\nversion=\"3.0.2\"\nlogoFile=\"icon.png\"");
         using var icon = zip.CreateEntry("icon.png").Open();
         icon.Write([1, 2, 3]);
     }
     p = await Scan();
     Check(Find("meta.jar", Change.Disable).Info is { Title:"Readable Name", Version:"3.0.2", Icon.Length:3 },
         "local NeoForge title version and logo");
+    Check(engine.Timeline(default).Filter(new("readable_mod", EventType.Version)).Single().Events[0] is
+        { Title: "Readable Name", Target.OnlyPath: "mods/meta.jar" }, "timeline indexes local NeoForge ID without a remote descriptor");
     var previous = store.Read("mods/me.jar")!;
     var oldName = "mods/First-1.0.jar";
     var newName = "mods/Renamed-2.0.jar";

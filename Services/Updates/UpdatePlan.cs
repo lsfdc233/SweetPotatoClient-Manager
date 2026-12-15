@@ -8,6 +8,7 @@ public sealed record Artifact(string Blob, string SourcePath, string Commit = ""
 public sealed class Installation
 {
     public List<GitNote> Notes { get; set; } = [];
+    public string? ModStateKey { get; set; }
     public string Revision { get; set; } = "";
     public string Applied { get; set; } = "";
     public Dictionary<string, Artifact> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -80,6 +81,7 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
     public bool Personal { get; init; }
     public string PairHint { get; set; } = "";
     public List<UpdateItem> Similar { get; } = [];
+    internal List<string> ExistingCopies { get; } = [];
     public string Description => (PairHint.Length == 0 ? "" : PairHint + "  ·  ") +
         (Before != null && After != null && Before != After ? $"{Before} → {After} · " : "") +
         Reason + (Managed?.Group is { } group ? $" · {group}" : "");
@@ -163,6 +165,7 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
     public bool IsRelease => Mode is PlanMode.Update or PlanMode.Repair;
     internal Dictionary<string, Artifact>? ReleaseFiles { get; set; }
     internal HistoryEntry? SnapshotEntry { get; set; }
+    internal Snapshot? RequestedState { get; set; }
     private HashSet<UpdateItem>? _scope;
     public IEnumerable<UpdateItem> Selected => Items.Where(x => x.CanCheck && (_scope?.Contains(x) ?? x.Selected));
 
@@ -198,11 +201,14 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
     public string Risk()
     {
         var chosen = Selected.ToHashSet();
+        var leaving = chosen.Select(x => x.Before).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var warnings = chosen.Where(x => x.Kind == Change.Add && !Planner.Disabled(x.Name))
             .SelectMany(x => x.Similar.Where(y => !chosen.Contains(y)).Select(y => $"{x.Name} 与 {y.Name}"))
-            .ToArray();
+            .Concat(chosen.SelectMany(x => x.ExistingCopies.Where(path => !leaving.Contains(path))
+                .Select(path => $"{x.Name} 与 {path}"))).ToArray();
         return warnings.Length == 0 ? "" : $"可能重复加载（{warnings.Length} 组） " +
-            string.Join("、", warnings.Take(3)) + "。请核对是否需要同时禁用旧版。";
+            string.Join("、", warnings.Take(3)) + (Mode == PlanMode.History
+                ? "。恢复后这些文件将同时启用，请核对是否需要保留。" : "。请核对是否需要同时禁用旧版。");
     }
 
     public string Confirmation()

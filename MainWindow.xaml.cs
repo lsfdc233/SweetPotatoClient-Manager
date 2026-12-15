@@ -232,6 +232,14 @@ public sealed partial class MainWindow : Window
     }
 
     private HistoryEntry? _restore;
+    private string? _versionPath;
+
+    internal void ShowVersions(string path)
+    {
+        _versionPath = path;
+        try { Navigate("history"); }
+        finally { _versionPath = null; }
+    }
     private readonly List<Page> _updatePages = [];
 
     internal void PreviewRestore(HistoryEntry entry)
@@ -264,7 +272,7 @@ public sealed partial class MainWindow : Window
         if (!updates) ResetUpdatePages();
         NavView.PaneDisplayMode = updates ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
         NavView.IsPaneOpen = !updates;
-        ContentFrame.Navigate(pageType, tag == "client" ? _restore : null);
+        ContentFrame.Navigate(pageType, tag == "client" ? _restore : tag == "history" ? _versionPath : null);
         if (updates && ContentFrame.Content is Page current && !_updatePages.Contains(current))
         {
             _updatePages.Add(current);

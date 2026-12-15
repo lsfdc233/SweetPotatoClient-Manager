@@ -137,8 +137,9 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         var steps = new List<WriteStep>();
         var next = new Installation
         {
-            Applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target,
-            Notes = plan.IsRelease ? plan.Notes : plan.Mode == PlanMode.Config || plan.SnapshotEntry?.OnlyPath != null ? current.Notes : [],
+            Applied = plan.IsRelease ? plan.Target : current.Applied,
+            ModStateKey = current.ModStateKey,
+            Notes = plan.IsRelease ? plan.Notes : current.Notes,
             Files = new(plan.Baseline.Files, Paths)
         };
         foreach (var (key, file) in plan.Matched) next.Files[key] = file;
@@ -207,11 +208,46 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         // Cancellation ends at the commit boundary. A failed write rolls back the entire selection.
         var managed = plan.Baseline.Files.Where(x => before.ContainsKey(x.Key) ||
             (Planner.Mod(x.Key) && before.ContainsKey(Planner.Alternate(x.Key)))).ToDictionary(Paths);
-        var snapshot = new Snapshot("应用前备份", DateTimeOffset.Now, false, plan.Baseline.Applied, before, managed);
+        var trackMods = plan.Mode != PlanMode.Config;
+        string? origin = null;
+        if (trackMods)
+        {
+            var original = ScanMods(plan.Baseline, report, ct, record: false);
+            origin = _store.Inventory(ModSnapshot(plan.Baseline, original));
+        }
+        var snapshot = new Snapshot("应用前备份", DateTimeOffset.Now, false, plan.Baseline.Applied, before, managed, origin);
+        var requested = plan.RequestedState == null ? null : UpdateStore.StateKey(plan.RequestedState);
+        ct.ThrowIfCancellationRequested();
         report(new("应用", 0, steps.Count));
-        var backup = _store.Commit(next, steps, (i, path) => report(new("应用", i, steps.Count, path)), snapshot, action);
+        var backup = _store.Commit(next, steps, (i, path) => report(new("应用", i, steps.Count, path)), snapshot, action,
+            requested, trackMods ? () => VerifyResult(next, plan.RequestedState, steps, report) : null);
         report(new("已完成", rows.Length, rows.Length));
-        return new(backup, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · 应用前备份 · {before.Count} 项", 0, 0);
+        return new(backup, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · 应用前备份 · {before.Count} 项", 0, 0)
+        {
+            Outcome = requested == null ? null : next.ModStateKey == requested ? "已切换至历史组合" : "已部分恢复"
+        };
+    }
+
+    private Snapshot VerifyResult(Installation next, Snapshot? requested, List<WriteStep> steps, Action<Transfer> report)
+    {
+        report(new("核验实际组合", 0, 0));
+        var actual = ScanMods(next, _ => { }, CancellationToken.None, record: false);
+        foreach (var step in steps.Where(x => Planner.Mod(x.Path)))
+            if (actual.GetValueOrDefault(step.Path)?.Blob != step.Replacement)
+                throw new IOException("写入后文件已变化 " + step.Path);
+
+        // A partial restore, extra personal file or change during apply must not adopt the
+        // requested release or replace the ownership of unrelated files.
+        if (requested != null && actual.Count == requested.Files.Count &&
+            requested.Files.All(x => x.Value != null && actual.GetValueOrDefault(x.Key)?.Blob == x.Value.Blob))
+        {
+            if (next.Applied != requested.Applied) next.Notes = [];
+            next.Applied = requested.Applied;
+            foreach (var key in next.Files.Keys.Where(Planner.Mod).ToArray()) next.Files.Remove(key);
+            foreach (var (path, artifact) in requested.Managed.Where(x => Planner.Mod(x.Key))) next.Files[path] = artifact;
+            return requested with { Time = DateTimeOffset.Now };
+        }
+        return ModSnapshot(next, actual);
     }
 
     private async Task StageAsync(UpdateItem[] rows, Action<Transfer> report, CancellationToken ct)

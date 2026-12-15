@@ -333,8 +333,8 @@ public sealed partial class ClientPage : Page
             CancelButton.IsEnabled = false;
             ActiveTransfer.Visibility = TransferText.Visibility = Visibility.Collapsed;
             foreach (var row in chosen) row.Status = "已完成";
-            var title = (Restoring ? "已恢复" : "已应用") + $" {chosen.Length} 项 · {UpdatePlan.Describe(chosen)}";
-            _context.AddLog(title + " · " + execution.Target);
+            var title = (backup.Outcome ?? (Restoring ? "已恢复" : "已应用")) + $" · {chosen.Length} 项 · {UpdatePlan.Describe(chosen)}";
+            _context.AddLog(Restoring ? title : title + " · " + execution.Target);
             NotificationService.UpdateCompleted("整合包", title);
             Headline.Text = title;
             Message.Text = "正在核对剩余变更…";
