@@ -91,7 +91,9 @@
                 <x:String>仅 Mod</x:String>
                 <x:String>配套文件</x:String>
                 <x:String>需要确认</x:String>
-                <x:String>仅本地</x:String>
+                <x:String>玩家自装</x:String>
+                <x:String>新增</x:String>
+                <x:String>禁用</x:String>
             </ComboBox>
             <TextBox x:Name="Search" Grid.Column="1" PlaceholderText="搜索文件或组件" TextChanged="SearchChanged"/>
             <Button Content="全选常规项" Grid.Column="2" Click="SelectClicked"/>

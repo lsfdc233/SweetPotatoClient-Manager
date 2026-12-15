@@ -99,7 +99,8 @@ public sealed partial class ClientPage : Page
             CancelButton.Visibility = Bar.Visibility = TransferText.Visibility = Visibility.Collapsed;
             Enable(FilterBar, _plan != null);
             Enable(Tools, true);
-            Rows.IsEnabled = Ignored.IsEnabled = _plan != null;
+            Rows.IsEnabled = true;
+            Ignored.IsEnabled = _plan != null;
             Summarize();
         }
     }
@@ -156,10 +157,12 @@ public sealed partial class ClientPage : Page
             {
                 1 => Planner.Mod(x.Name),
                 2 => !Planner.Mod(x.Name),
-                3 => !x.Default && x.Kind != Change.Local,
-                4 => x.Kind == Change.Local,
+                3 => x.Review || !x.Selectable,
+                4 => x.Personal,
+                5 => x.Kind == Change.Add,
+                6 => x.Kind == Change.Disable,
                 _ => true
-            })).OrderBy(x => x.Kind == Change.Local).ThenBy(x => x.Kind).ThenBy(x => x.Name).ToList();
+            })).ToList();
         Rows.ItemsSource = list;
         Empty.Text = list.Count > 0 ? "" : _plan.Items.Count == 0 ? "未发现差异" : "当前筛选下没有项目";
         var ignored = _plan.Items.Where(x => x.Ignore != "").ToList();
@@ -178,8 +181,11 @@ public sealed partial class ClientPage : Page
         var unknown = downloads.Count(x => x.Size == null);
         var amount = unknown == 0 ? known : $"{known} + {unknown} 项待定";
         var issue = _plan.ValidateSelection();
-        Summary.Text = $"已选 {selected.Length} / {_plan.Items.Count(x => x.Selectable)}   ·   所需内容 {amount}   ·   备份 {SizeText(selected.Sum(x => x.Local?.Size ?? 0))}";
-        HintText.Text = issue ?? "保留未选项。详情可记住选择，应用前请退出游戏。";
+        Summary.Text = $"已选 {selected.Length} / {_plan.Items.Count(x => x.CanCheck)}   ·   所需内容 {amount}   ·   备份 {SizeText(selected.Sum(x => x.Local?.Size ?? 0))}";
+        var risk = _plan.Risk();
+        HintText.Text = issue ?? (risk.Length > 0 ? "可能重复加载，请核对同名或相似的旧版。确认窗口可查看详情。" :
+            UpdatePlan.Describe(selected) + "   详情可记住选择。");
+
         ApplyButton.IsEnabled = !Busy && issue == null;
     }
 
@@ -192,11 +198,26 @@ public sealed partial class ClientPage : Page
             return;
         }
         var chosen = plan.Selected.ToList();
-        var removed = chosen.Count(x => x.After == null);
-        var conflicts = chosen.Count(x => !x.Default);
-        if (!await UiHelpers.ConfirmAsync(XamlRoot, "确认应用所选内容",
-            $"{Summary.Text}\n其中 {removed} 项将移至历史，{conflicts} 项涉及本地差异。\n包括筛选隐藏的勾选项。请确认游戏已退出。所有文件校验通过后才开始写入。",
-            "确认应用")) return;
+        var actions = UpdatePlan.Describe(chosen);
+        var confirm = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "确认应用所选内容",
+            PrimaryButtonText = "确认应用",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            Content = new ScrollViewer
+            {
+                MaxHeight = 380,
+                Content = new TextBlock
+                {
+                    Text = Summary.Text + Environment.NewLine + plan.Confirmation(),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                }
+            }
+        };
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
 
         await Run(async (report, ct) =>
         {
@@ -210,7 +231,7 @@ public sealed partial class ClientPage : Page
                 row.Status = "已完成";
                 plan.Items.Remove(row);
             }
-            Headline.Text = $"已应用 {chosen.Count} 项";
+            Headline.Text = $"已应用 {chosen.Count} 项 · {actions}";
             Message.Text = $"保留 {pending} 个未选项目。重新检查可继续处理，历史与恢复可撤回变更。";
             _context.AddLog(Headline.Text + " · " + plan.Target);
             NotificationService.UpdateCompleted("整合包", Headline.Text);
@@ -226,20 +247,22 @@ public sealed partial class ClientPage : Page
 
     private async void DetailsClicked(object sender, RoutedEventArgs e)
     {
-        if (_plan == null || sender is not Button { DataContext: UpdateItem item } || Busy) return;
+        if (sender is not Button { DataContext: UpdateItem item } || Busy) return;
         var file = item.Desired;
         var details = $"{item.Action} · {item.Name}\n{item.Description}\n\n本地版本  {item.Local?.Version ?? item.Before ?? "无"}\n本地对象  {item.Local?.Blob ?? "无"}\n目标版本  {file?.Version ?? item.After ?? "无"}\n目标对象  {file?.Blob ?? "无"}";
+        if (item.Similar.Count != 0)
+            details += "\n相似文件（独立选择）\n" + string.Join("\n", item.Similar.Select(x => x.Name));
         if (file != null)
             details += $"\n前置  {string.Join(", ", file.Requires ?? [])}\n来源  {(UpdateStore.IsOid(file.Commit) ? RepositoryService.RawUrl(file) : "本地历史")}";
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-        var remember = item.Selectable && _plan.Mode == PlanMode.Update;
+        var remember = item.Selectable && _plan?.Mode == PlanMode.Update;
         var rule = new ComboBox { Header = "记住选择", ItemsSource = new[] { "不忽略", "忽略此次发布", "持续忽略此操作" },
             SelectedIndex = item.Ignore == "" ? 0 : item.Ignore == "*" ? 2 : 1 };
         if (remember) panel.Children.Add(rule);
         var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "文件详情", CloseButtonText = "关闭",
             PrimaryButtonText = remember ? "保存选择" : "", Content = new ScrollViewer { Content = panel, MaxHeight = 450 } };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || _plan == null) return;
         var previous = item.Ignore;
         item.Ignore = rule.SelectedIndex switch { 1 => _plan.Target, 2 => "*", _ => "" };
         try

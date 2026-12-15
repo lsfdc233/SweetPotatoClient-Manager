@@ -10,13 +10,14 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 D:\lsfdc\Projects\SweetPotatoClient-Manager
 ```
 
-## 五个页面
+## 页面
 
 | 页面 | 作用 |
 |---|---|
 | 首页 | 玩家、客户端、版本、更新状态等基本信息 |
+| 更新中心 | 勾选新增与禁用、查看差异、备份配置、恢复历史 |
 | 启动 | 只启动配置目录中的 SweetPotatoClient，不扫描其他 Minecraft 实例 |
-| 安装 | 安装 SweetPotatoClient 整合包，检查/更新当前客户端 |
+| 安装 | 安装整合包，选择现有实例，进入更新中心 |
 | 工具 | 开发人员模式、PCL 配置、日志等占位工具 |
 | 关于 | 版本、主/备仓库、贡献者、更新检查 |
 
@@ -55,13 +56,16 @@ SweetPotatoClient.json
 
 启动页只启动配置目录中的这一个客户端。
 
-## Git 流式安装/更新
+## 安装和按需更新
 
-- 内置 Git smart HTTP v2 fetch，无 Git 可执行文件
-- `.sweetpotato/manifest.json` + tree/commit 缓存
-- thin-pack、pack SHA-1 校验、tree-only 基线
-- 安装/更新仍会保护 `options.txt` 和 PCL 配置
-- 下载/安装页负责客户端安装和更新
+首次安装通过内置 Git smart HTTP v2 获取完整快照。打开「更新中心」会重新扫描差异，按选中项下载。启动时的新版提醒只比较上次成功应用的目标提交与当前上游提交。
+
+- 每个 Mod 的「新增」与「禁用」可以独立选择。相似文件会相邻展示。玩家自装的 Mod 默认保留。
+- 禁用会把原件保存在该实例的历史目录。通过「历史与恢复」可逐项撤回。
+- 「更多」提供玩家配置备份和手动全量校验。普通更新失败时保留已校验的下载。
+- 首次使用会从原有清单和 `version.txt` 导入基线。旧版管理器无法理解部分更新，请避免在同一实例交替使用。
+
+详见[更新中心的行为、状态文件和测试](docs/update-center.md)。
 
 ## 远程仓库与更新回退
 

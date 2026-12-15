@@ -59,7 +59,7 @@ public sealed partial class OverviewPage : Page
         BehindText.Text = string.IsNullOrWhiteSpace(client.LatestVersion)
             ? "待检查"
             : !string.Equals(client.LocalVersion, client.LatestVersion, StringComparison.OrdinalIgnoreCase)
-                ? "有新发布" : client.Pending > 0 ? $"待处理 {client.Pending}" : "无新提交";
+                ? "有新发布" : client.Pending > 0 ? $"可选 {client.Pending} 项" : "无新提交";
         ManagerVersion.Text = AppInfo.Version;
         ClientSummary.Text = string.IsNullOrWhiteSpace(client.Path)
             ? "没有客户端"

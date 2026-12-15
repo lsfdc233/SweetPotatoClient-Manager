@@ -11,11 +11,11 @@
 
 - 不调用 Git 可执行文件，不打包 Git/MinGit。
 - 客户端安装/更新使用内置的 **Git smart HTTP v2 fetch**（`Services/Git/`）。
-- 不创建 `.git` 对象库；只保留 `.sweetpotato/manifest.json` 与 `.sweetpotato/trees/*.tree`。
+- 不创建 `.git` 对象库。安装基线、按需更新状态和历史原件放在实例的 `.sweetpotato/` 下。
 - 不引入 Java/JRE/JDK、Gradle、Compose、Miuix、WebUI。
 - 不使用自解压启动器。
-- 客户端版本事实来源是 `version.txt`（40 位提交哈希）。
-- 客户端仓库通过 Git smart HTTP v2 + Forgejo compare API 访问。
+- 首次安装写入 `version.txt`。按需更新遵循[更新中心](update-center.md)的逐项记录和上次应用提交。
+- 通过 Git smart HTTP v2 读取目录树，按目标提交从 Forgejo 获取选中的内容并验证 Git Blob。
 
 可以保留的历史兼容代码：
 

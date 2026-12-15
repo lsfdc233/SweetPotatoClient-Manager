@@ -31,7 +31,8 @@ try
             var result = Planner.Build(args[1], known, commit, list, inventory, installed.Read, new(), false);
             Console.WriteLine($"Preview {known.Applied} -> {commit}, {inventory.Count} local mods");
             foreach (var group in result.Items.GroupBy(x => x.Kind))
-                Console.WriteLine($"{group.Key} {group.Count()} {string.Join(", ", group.Take(3).Select(x => x.Name))}");
+                Console.WriteLine($"{group.First().Action} {group.Count()}, default {group.Count(x => x.Selected)}, paired {group.Count(x => x.PairHint != "")}");
+            Console.WriteLine("Default actions " + UpdatePlan.Describe(result.Selected));
         }
         return;
     }
@@ -74,21 +75,22 @@ try
     Task Apply(UpdatePlan p) => engine.ApplyAsync(p, _ => { }, default);
     var p = await Scan();
     Check(p.NewRelease && store.ReadApplied() == a && remote.Requests.Count == 0, "preview does not download or advance");
-    Check(p.Items.Any(x => x.Kind == Change.Missing && !x.Selected) &&
-        p.Items.Any(x => x.Kind == Change.Local && !x.Selectable), "missing and local");
+    Check(p.Items.Any(x => x.Kind == Change.Add && x.Name == "mods/missing.jar" && !x.Selected) &&
+        p.Items.Any(x => x.Kind == Change.Disable && x.Personal && x.Selectable && !x.Selected), "missing and local");
     Check(!p.Items.Any(x => x.Name.StartsWith("tools")), "CRLF isolation");
     foreach (var row in p.Items) row.Selected = row.Name == "mods/a.jar";
-    p.Items.Single(x => x.Name == "mods/b.jar").Ignore = b;
+    p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Add).Ignore = b;
     engine.SaveRules(p);
     await Apply(p);
     Check(remote.Requests.SequenceEqual(["mods/a.jar"]) && store.ReadApplied() == b &&
         File.ReadAllText(store.Resolve("mods/b.jar")) == "v1b", "partial application");
     var restore = engine.History().First(x => x.Title.Contains("应用前"));
     p = await Scan();
-    Check(!p.NewRelease && p.Items.Single(x => x.Name == "mods/b.jar").Ignore == b &&
+    Check(!p.NewRelease && p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Add).Ignore == b &&
         p.Items.Any(x => x.Selected), "same release still actionable");
+    p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Disable).Selected = false;
     await Apply(p);
-    Check(File.ReadAllText(store.Resolve("mods/c.jar.disabled")) == "fresh" &&
+    Check(!File.Exists(store.Resolve("mods/c.jar")) && File.ReadAllText(store.Resolve("mods/c.jar.disabled")) == "old" &&
         !File.Exists(store.Resolve("mods/remove.jar")) && File.Exists(store.Resolve("mods/user.jar")), "disable and preserve");
     var undo = engine.PreviewHistory(restore, _ => {}, default);
     await Apply(undo);
@@ -118,8 +120,10 @@ try
     var count = remote.Requests.Count;
     await Apply(p);
     Check(remote.Requests.Count == count, "verified cache reused");
+    Put("mods/b.jar", "at-preview", false);
     p = await Scan();
-    var stale = p.Items.First(x => x.Name == "mods/b.jar");
+    var stale = p.Items.First(x => x.Name == "mods/b.jar" && x.Kind == Change.Add);
+    p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Disable).Selected = true;
     stale.Ignore = "";
     stale.Selected = true;
     engine.SaveRules(p);
@@ -140,12 +144,133 @@ try
     Check(!File.Exists(pending), "cleanup after committed transaction");
 
     p = await Scan();
-    p.Items.First(x => x.Name == "mods/b.jar").Selected = true;
+    p.Items.First(x => x.Name == "mods/b.jar" && x.Kind == Change.Add).Selected = true;
+    p.Items.Single(x => x.Name == "mods/b.jar" && x.Kind == Change.Disable).Selected = true;
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await engine.ApplyAsync(p, _ => {}, cancelled.Token); throw new Exception("expected cancellation"); }
     catch (OperationCanceledException) { }
     Check(store.Read("mods/b.jar")!.Blob == original.Blob, "cancel preserves original");
+
+    // A fresh instance for the hash-set / independent selection cases.
+    root = Path.Combine(root, "independent");
+    store = new UpdateStore(root);
+    remote = new Fake(b);
+    engine = new UpdateEngine(root, remote);
+    baseline = new SweetPotatoManifest { Commit = a };
+    Put("version.txt", a, false);
+    Put("mods/Foo-1.0.jar", "old-foo");
+    Put("mods/Foo-1.1.jar", "extra-foo", false);
+    Put("mods/me.jar", "personal", false);
+    Put("mods/unchanged.jar", "unchanged");
+    Put("mods/kept.jar.disabled", "disabled");
+    Put("mods/off.jar.disabled", "inactive", false);
+    Put("mods/exact.jar", "old");
+    Put("mods/edited.jar", "baseline");
+    Put("mods/edited.jar", "changed", false);
+    Put("mods/hide.jar", "turn-off");
+    new ManifestStore(root).Save(baseline);
+    remote.Add("mods/Foo-2.0.jar", "new-foo");
+    remote.Add("mods/renamed.jar", "unchanged");
+    remote.Add("mods/kept.jar", "disabled");
+    remote.Add("mods/hide.jar.disabled", "turn-off");
+    remote.Add("mods/exact.jar", "new");
+    remote.Add("mods/edited.jar", "target");
+    UpdateItem Find(string path, Change kind) => p.Items.Single(x => x.Name == "mods/" + path && x.Kind == kind);
+    void Only(params UpdateItem[] chosen)
+    {
+        foreach (var item in p.Items) item.Selected = chosen.Contains(item);
+    }
+
+    p = await Scan();
+    Check(p.Items.All(x => !x.Name.Contains("unchanged") && !x.Name.Contains("renamed") &&
+        !x.Name.Contains("kept") && !x.Name.Contains("off.jar")), "identical renamed and disabled content stays put");
+    Check(!Find("me.jar", Change.Disable).Selected && !Find("edited.jar", Change.Disable).Selected &&
+        !Find("edited.jar", Change.Add).Selected && Find("Foo-1.0.jar", Change.Disable).Selected,
+        "three-way defaults preserve personal and edited files");
+    var exactAdd = Find("exact.jar", Change.Add);
+    exactAdd.Ignore = "*";
+    exactAdd.Selected = false;
+    engine.SaveRules(p);
+    p = await Scan();
+    Check(!Find("exact.jar", Change.Add).CanCheck && Find("exact.jar", Change.Disable).Selected,
+        "ignore add does not ignore disable");
+    Find("exact.jar", Change.Add).Ignore = "";
+    engine.SaveRules(p);
+    p = await Scan();
+    var add = Find("Foo-2.0.jar", Change.Add);
+    Check(add.Similar.Count == 2 && p.Items[p.Items.IndexOf(add)+1].Kind == Change.Disable,
+        "ambiguous similar names are adjacent suggestions");
+    Only(add);
+    Check(p.ValidateSelection() == null && p.Risk().Contains("重复加载"), "similarity warns without blocking add");
+    await Apply(p);
+    Check(File.Exists(store.Resolve("mods/Foo-1.0.jar")) && File.Exists(store.Resolve("mods/Foo-1.1.jar")) &&
+        File.Exists(store.Resolve("mods/Foo-2.0.jar")) && remote.Requests.SequenceEqual(["mods/Foo-2.0.jar"]),
+        "add only retains both older files");
+    p = await Scan();
+    Only(Find("Foo-1.0.jar", Change.Disable), Find("me.jar", Change.Disable));
+    await Apply(p);
+    Check(remote.Requests.Count == 1 && !File.Exists(store.Resolve("mods/me.jar")) &&
+        !File.Exists(store.Resolve("mods/Foo-1.0.jar")) && File.Exists(store.Resolve("mods/Foo-1.1.jar")),
+        "disable only including opt-in user Mod, no download");
+    var manual = engine.History().First(x => x.Title.Contains("应用前"));
+    var recover = engine.PreviewHistory(manual, _ => {}, default);
+    foreach (var row in recover.Items) row.Selected = row.Name == "mods/me.jar";
+    await Apply(recover);
+    Check(File.ReadAllText(store.Resolve("mods/me.jar")) == "personal" &&
+        !File.Exists(store.Resolve("mods/Foo-1.0.jar")), "partial restore of personal Mod");
+
+    p = await Scan();
+    Only(Find("exact.jar", Change.Add));
+    Check(p.ValidateSelection()?.Contains("路径已占用") == true, "same path add alone cannot overwrite");
+    Only(Find("exact.jar", Change.Disable));
+    Check(p.ValidateSelection() == null, "same path disable alone allowed");
+    await Apply(p);
+    p = await Scan();
+    Only(Find("exact.jar", Change.Add));
+    await Apply(p);
+    Check(File.ReadAllText(store.Resolve("mods/exact.jar")) == "new", "same release add after disable");
+    p = await Scan();
+    Only(Find("edited.jar", Change.Add), Find("edited.jar", Change.Disable));
+    Check(p.ValidateSelection() == null && UpdatePlan.Describe(p.Selected) == "新增 1 · 禁用 1",
+        "two actions, one path");
+    Check(p.Confirmation().Contains("新增    mods/edited.jar") && p.Confirmation().Contains("禁用    mods/edited.jar"),
+        "confirmation retains independent action labels");
+    await Apply(p);
+    Check(File.ReadAllText(store.Resolve("mods/edited.jar")) == "target", "same path atomic replacement");
+    var last = engine.History().First(x => x.Title.Contains("应用前"));
+    await Apply(engine.PreviewHistory(last, _ => {}, default));
+    Check(File.ReadAllText(store.Resolve("mods/edited.jar")) == "changed", "same path rollback restores player bytes");
+
+    p = await Scan();
+    Only(Find("hide.jar", Change.Disable));
+    var requestCount = remote.Requests.Count;
+    await Apply(p);
+    Check(remote.Requests.Count == requestCount && File.Exists(store.Resolve("mods/hide.jar.disabled")) &&
+        !File.Exists(store.Resolve("mods/hide.jar")), "same blob requested disabled reuses local content");
+    Check(File.Exists(store.Resolve("mods/unchanged.jar")) && !File.Exists(store.Resolve("mods/renamed.jar")) &&
+        File.Exists(store.Resolve("mods/kept.jar.disabled")), "unselected names and activation unchanged");
+
+    Put("mods/occupied.jar.disabled", "my old file", false);
+    remote.Add("mods/occupied.jar.disabled", "different bytes");
+    p = await Scan();
+    Only(Find("occupied.jar.disabled", Change.Add));
+    Check(p.ValidateSelection()?.Contains("占用") == true && !p.Items.Any(x =>
+        x.Kind == Change.Disable && x.Name.EndsWith(".disabled")), "disabled path conflict without duplicate disable");
+
+    var previous = store.Read("mods/me.jar")!;
+    store.Preserve("mods/me.jar", previous);
+    Put("mods/me.jar", "after write", false);
+    Put("mods/concurrent.jar", "external", false);
+    var damaged = new Journal("incomplete", [
+        new("mods/me.jar", previous.Blob, store.Read("mods/me.jar")!.Blob),
+        new("mods/concurrent.jar", null, previous.Blob)
+    ]);
+    pending = store.Resolve(".sweetpotato/updates/pending.json", true);
+    File.WriteAllText(pending, System.Text.Json.JsonSerializer.Serialize(damaged));
+    try { store.Recover(); throw new Exception("expected concurrent change"); } catch (IOException) { }
+    Check(File.Exists(pending) && store.Read("mods/me.jar")!.Blob == previous.Blob &&
+        File.ReadAllText(store.Resolve("mods/concurrent.jar")) == "external", "recover unaffected steps despite external changes");
 }
 finally { folder.Delete(true); }
 

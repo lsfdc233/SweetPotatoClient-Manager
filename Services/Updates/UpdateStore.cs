@@ -206,14 +206,23 @@ public sealed class UpdateStore
         var journal = Load<Journal>(Pending);
         if (Current().Revision != journal.Revision)
         {
+            var unresolved = new List<string>();
             foreach (var step in journal.Steps.AsEnumerable().Reverse())
             {
-                var actual = Read(step.Path)?.Blob;
-                if (actual == step.Original) continue;
-                if (actual != step.Replacement)
-                    throw new IOException($"恢复暂停，检测到外部修改 {step.Path}。已保留原件与事务记录。");
-                Write(step.Path, step.Original);
+                try
+                {
+                    var actual = Read(step.Path)?.Blob;
+                    if (actual == step.Original) continue;
+                    if (actual != step.Replacement) unresolved.Add(step.Path + " 已被外部修改");
+                    else Write(step.Path, step.Original);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    unresolved.Add(step.Path + " " + ex.Message);
+                }
             }
+            if (unresolved.Count > 0)
+                throw new IOException("以下文件未能撤回，已保留原件和事务记录。 " + string.Join("、", unresolved));
         }
         File.Delete(Pending);
     }

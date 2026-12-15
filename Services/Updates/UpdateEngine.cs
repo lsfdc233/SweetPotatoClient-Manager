@@ -69,7 +69,9 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
     {
         using var lease = _store.Lock();
         _store.Recover();
-        if (!Paths.Equals(_store.Root, plan.Root) || _store.Current().Revision != plan.Baseline.Revision)
+        var current = _store.Current();
+        if (!Paths.Equals(_store.Root, plan.Root) || current.Revision != plan.Baseline.Revision ||
+            current.Applied != plan.Baseline.Applied)
             throw new InvalidOperationException("实例或本地状态已变更，请重新检查。");
         if (plan.ValidateSelection() is { } issue) throw new InvalidOperationException(issue);
         var rows = plan.Selected.ToArray();
@@ -79,26 +81,34 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
             Applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target,
             Files = new(plan.Baseline.Files, Paths)
         };
-        foreach (var key in plan.Retired) next.Files.Remove(key);
         foreach (var (key, file) in plan.Matched) next.Files[key] = file;
         var before = new Dictionary<string, Artifact?>(Paths);
+        var after = new Dictionary<string, Artifact?>(Paths);
+        // Keep the two choices independent. A selected disable + add at the same path
+        // becomes one atomic write, with exactly one original for rollback.
         foreach (var row in rows)
         {
             if (row.Before != null)
             {
                 before.Add(row.Before, row.Local);
-                if (!Paths.Equals(row.Before, row.After))
-                    steps.Add(new(row.Before, row.Local!.Blob, null));
-            }
-            if (row.After != null)
-            {
-                var original = Paths.Equals(row.Before, row.After) ? row.Local : null;
-                before.TryAdd(row.After, original);
-                steps.Add(new(row.After, original?.Blob, row.Desired!.Blob));
+                after.Add(row.Before, null);
             }
             if (row.OldKey != null) next.Files.Remove(row.OldKey);
-            if (row.Managed != null) next.Files[row.Managed.SourcePath] = row.Managed;
         }
+        foreach (var row in rows)
+        {
+            if (row.After == null) continue;
+            before.TryAdd(row.After, null);
+            after[row.After] = row.Desired;
+            if (row.Managed != null)
+            {
+                next.Files[row.After] = row.Managed;
+                if (Planner.Mod(row.After) && !plan.Inventory.ContainsKey(Planner.Alternate(row.After)))
+                    next.Files.Remove(Planner.Alternate(row.After));
+            }
+        }
+        foreach (var (path, file) in after.OrderBy(x => x.Value != null))
+            steps.Add(new(path, before[path]?.Blob, file?.Blob));
 
         void ValidateLocal()
         {
@@ -107,9 +117,6 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
                 ct.ThrowIfCancellationRequested();
                 if (_store.Read(path)?.Blob != file?.Blob)
                     throw new IOException("文件状态已变更，请重新检查 " + path);
-                if (Planner.Mod(path) && !before.ContainsKey(Planner.Alternate(path)) &&
-                    File.Exists(_store.Resolve(Planner.Alternate(path))))
-                    throw new IOException("发现额外的启用或禁用副本 " + path);
             }
         }
         ValidateLocal();

@@ -1,5 +1,7 @@
 # 技术文档
 
+> 当前分支的客户端更新、备份、恢复和发布提醒请见[更新中心](update-center.md)。下方提交比对和自动回退章节仅记录原发布版行为。
+
 > 适用：SweetPotatoClient-Manager `v0.2.5-02500`  
 > 代码基线：`main` @ `6e416f6`（v0.2.5-02500）；文档提交后 HEAD 会前进  
 > 旧版（≤ `v0.0.7-00731`）请看 [old-version/technical.md](old-version/technical.md)，不要混用。

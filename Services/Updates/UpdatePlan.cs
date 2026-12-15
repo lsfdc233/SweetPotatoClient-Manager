@@ -12,7 +12,7 @@ public sealed class Installation
     public Dictionary<string, Artifact> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
-public enum Change { Add, Replace, Disable, Remove, Conflict, Missing, Local, Restore, Unavailable, Ambiguous }
+public enum Change { Add, Replace, Disable, Remove, Restore, Unavailable }
 public enum PlanMode { Update, Repair, History, Config }
 
 public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
@@ -23,10 +23,21 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
     public string Status
     {
         get => _status;
-        set { _status = value; PropertyChanged?.Invoke(this, new(nameof(Status))); }
+        set
+        {
+            if (_status == value) return;
+            _status = value;
+            PropertyChanged?.Invoke(this, new(nameof(Status)));
+            PropertyChanged?.Invoke(this, new(nameof(CanCheck)));
+        }
     }
-    public string Description => (Before != null && After != null && Before != After
-        ? Before + " → " : "") + Reason + (Managed?.Group is { } group ? $" · {group}" : "");
+    public bool Review { get; init; }
+    public bool Personal { get; init; }
+    public string PairHint { get; set; } = "";
+    public List<UpdateItem> Similar { get; } = [];
+    public string Description => (PairHint.Length == 0 ? "" : PairHint + "  ·  ") +
+        (Before != null && After != null && Before != After ? $"{Before} → {After} · " : "") +
+        Reason + (Managed?.Group is { } group ? $" · {group}" : "");
     public string Amount => !NeedsBytes ? "本地" : Desired?.Size is long bytes ? SizeText(bytes) : "大小待定";
     public static string SizeText(long bytes) => bytes >= 1048576 ? $"{bytes / 1048576d:0.##} MB" :
         bytes >= 1024 ? $"{bytes / 1024d:0.#} KB" : $"{bytes} B";
@@ -59,19 +70,18 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new(nameof(CanCheck)));
         }
     }
-    public bool CanCheck => Selectable && Ignore == "";
-    public bool Selectable => Kind is not (Change.Local or Change.Unavailable or Change.Ambiguous);
-    public bool Default => Kind is Change.Add or Change.Replace or Change.Disable or Change.Remove or Change.Restore;
+    public bool CanCheck => Selectable && Ignore == "" && Status != "已完成";
+    public bool Selectable => Kind != Change.Unavailable;
+    public bool Default => Selectable && !Review;
     public bool NeedsBytes => Desired != null && Desired.Blob != Local?.Blob;
-    public string Name => After ?? Before ?? OldKey!;
+    public string Name => Kind == Change.Disable ? Before! : After ?? Before ?? OldKey!;
     public string RuleKey => (Managed?.Id ?? (OldKey ?? Name)) + "|" +
-        (Desired == null ? "remove" : "install");
+        (Kind is Change.Disable or Change.Remove ? "remove" : "install");
     public string Action => Kind switch
     {
         Change.Add => "新增", Change.Replace => "更新", Change.Disable => "禁用",
-        Change.Remove => "移至历史", Change.Conflict => "本地修改", Change.Missing => "本地缺失",
-        Change.Local => "仅本地", Change.Restore => "恢复", Change.Unavailable => "缺少原件",
-        _ => "需要确认"
+        Change.Remove => "移至历史", Change.Restore => "恢复", Change.Unavailable => "缺少原件",
+        _ => throw new ArgumentOutOfRangeException()
     };
 }
 
@@ -93,21 +103,53 @@ public sealed class UpdatePlan(string root, Installation baseline, string target
         !string.Equals(Baseline.Applied, Target, StringComparison.OrdinalIgnoreCase);
     public List<UpdateItem> Items { get; } = [];
     public Dictionary<string, Artifact> Inventory { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public HashSet<string> Retired { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, Artifact> Matched { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string Note { get; set; } = "";
     public bool IsRelease => Mode is PlanMode.Update or PlanMode.Repair;
     public IEnumerable<UpdateItem> Selected => Items.Where(x => x.Selected && x.CanCheck);
 
+    public static string Describe(IEnumerable<UpdateItem> rows) => string.Join(" · ",
+        rows.GroupBy(x => x.Action).Select(g => $"{g.Key} {g.Count()}"));
+
+    public string Risk()
+    {
+        var warnings = Selected.Where(x => x.Kind == Change.Add && !Planner.Disabled(x.Name))
+            .SelectMany(x => x.Similar.Where(y => !y.Selected).Select(y => $"{x.Name} 与 {y.Name}"))
+            .ToArray();
+        return warnings.Length == 0 ? "" : $"可能重复加载（{warnings.Length} 组） " +
+            string.Join("、", warnings.Take(3)) + "。请核对是否需要同时禁用旧版。";
+    }
+
+    public string Confirmation()
+    {
+        var chosen = Selected.ToList();
+        var lines = new List<string> { Describe(chosen) };
+        var risk = Risk();
+        if (risk.Length > 0) lines.Add(risk);
+        if (chosen.Any(x => x.Kind == Change.Disable))
+            lines.Add("禁用会将原件保留在历史中，可单独恢复。");
+        lines.Add("以下包括筛选隐藏的勾选项。请确认游戏已退出。");
+        lines.Add("");
+        lines.AddRange(chosen.Select(x => $"{x.Action}    {x.Name}"));
+        return string.Join(Environment.NewLine, lines);
+    }
+
     public string? ValidateSelection()
     {
         var chosen = Selected.ToArray();
         if (chosen.Length == 0) return "请先选择要应用的项目";
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var leaving = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var arriving = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in chosen)
         {
-            foreach (var path in new[] { item.Before, item.After }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
-                if (!paths.Add(path)) return "多个操作涉及同一文件，请重新检查 " + path;
+            if (item.Before != null && !leaving.Add(item.Before)) return "重复操作 " + item.Before;
+            if (item.After != null && !arriving.Add(item.After)) return "多个项目写入同一路径 " + item.After;
+        }
+        foreach (var path in arriving)
+        {
+            if (!Inventory.ContainsKey(path) || leaving.Contains(path)) continue;
+            return Planner.Disabled(path) ? $"路径已被禁用副本占用，请先移走 {path}" :
+                $"路径已占用，请同时勾选「禁用 {path}」或取消新增";
         }
         if (!IsRelease) return null;
         var enabled = Matched.Where(x => !Planner.Disabled(x.Key) && (!Planner.Mod(x.Key) || Inventory.ContainsKey(x.Key))).Select(x => x.Value.Id)

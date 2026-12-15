@@ -66,6 +66,7 @@ public sealed partial class UpdateEngine
         if (snapshot.IncludesMods)
             foreach (var path in inventory.Keys) files.TryAdd(path, null);
 
+        plan.Inventory = inventory;
         var available = inventory.ToLookup(x => x.Value.Blob, x => x.Key);
         var paired = new HashSet<string>(Paths);
         foreach (var (path, desired) in files.OrderByDescending(x => x.Value != null))
@@ -102,7 +103,7 @@ public sealed partial class UpdateEngine
                     Planner.Mod(path) ? Change.Disable : Change.Remove : Change.Restore,
                 Before = actual == null ? null : sourcePath, OldKey = oldKey,
                 After = desired == null ? null : path, Desired = desired, Managed = managed, Local = actual,
-                Selected = !unavailable && !extra,
+                Review = extra, Selected = !unavailable && !extra,
                 Reason = unavailable ? "原文件已删除，且没有缓存或远程来源" : extra ? "快照以外的 Mod，勾选后禁用" :
                     desired == null ? "移入历史以恢复原状" : "将先备份当前版本"
             });
