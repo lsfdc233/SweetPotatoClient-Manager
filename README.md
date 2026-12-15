@@ -4,7 +4,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-> **按需更新开发预览** · 本分支基于 `v0.2.5-02500`，尚未发布。体验新版请按下方说明从源码构建。正式安装包见 [GitHub Releases](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases)。
+> **[按需更新预览版 v0.2.6-02501-preview.1](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.2.6-02501-preview.1)** · 下载 Windows x64 便携 ZIP，完整解压至独立的可写目录，运行 `SweetPotatoClient-Manager.exe`。本预览版未签名。需要稳定版请前往 [正式发布页](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/latest)。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
@@ -13,14 +13,15 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 1. 在「安装」选择已有的 SweetPotatoClient 实例，或首次安装完整整合包。
 2. 打开「更新和下载」，查看推荐更新和需要确认的文件。管理器在本机按内容哈希比对 Mod，不上传本地清单。玩家自装或修改过的 Mod 默认保留。
 3. 核对勾选范围和下载量，确认后才会下载所需文件。应用后可以继续处理剩余差异，即使首页已不再提示新版。
-4. 需要撤销时，点击完成提示中的「预览撤销本次变更」，或从「备份与恢复」选择历史记录，确认差异后再恢复。
+4. 需要撤销时，点击完成提示中的「预览撤销本次变更」，或从「历史与恢复」选择历史记录，确认差异后再恢复。
 
 ## 页面
 
 | 页面 | 作用 |
 |---|---|
 | 首页 | 玩家、客户端、版本、更新状态等基本信息 |
-| 更新和下载 | 勾选新增与禁用、查看差异、备份配置、恢复历史 |
+| 更新和下载 | 核对差异、选择新增与禁用、预览并确认恢复 |
+| 历史与恢复 | 查看运行记录与 Mod 组合、创建配置备份、定位历史版本 |
 | 启动 | 只启动配置目录中的 SweetPotatoClient，不扫描其他 Minecraft 实例 |
 | 安装 | 安装整合包，选择现有实例，进入「更新和下载」 |
 | 工具 | 开发人员模式、PCL 配置、日志等占位工具 |
@@ -81,7 +82,7 @@ SweetPotatoClient.json
 
 禁用会将 Mod 移出加载目录，原件保存在实例的 `.sweetpotato/updates/` 下。单个文件可从详情中的「历史」预览恢复。手动删除且没有缓存或下载来源的文件无法还原。
 
-「更多」提供游戏选项、Mod 配置和光影设置的备份，以及手动完整性检查。配置备份不包含世界存档。普通更新失败时会保留已校验的下载。
+「历史与恢复 → 创建备份」可备份游戏选项、Mod 配置和光影设置。「更新和下载 → 更多」提供手动完整性检查。配置备份不包含世界存档。普通更新失败时会保留已校验的下载。
 
 详见[更新中心的行为、状态文件和测试](docs/update-center.md)。
 
