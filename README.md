@@ -4,11 +4,16 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-## 项目位置
+> **按需更新开发预览** · 本分支基于 `v0.2.5-02500`，尚未发布。体验新版请按下方说明从源码构建。正式安装包见 [GitHub Releases](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases)。
+>
+> 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
-```text
-D:\lsfdc\Projects\SweetPotatoClient-Manager
-```
+## 快速上手
+
+1. 在「安装」选择已有的 SweetPotatoClient 实例，或首次安装完整整合包。
+2. 打开「更新和下载」，查看推荐更新和需要确认的文件。管理器在本机按内容哈希比对 Mod，不上传本地清单。玩家自装或修改过的 Mod 默认保留。
+3. 核对勾选范围和下载量，确认后才会下载所需文件。应用后可以继续处理剩余差异，即使首页已不再提示新版。
+4. 需要撤销时，点击完成提示中的「预览撤销本次变更」，或从「备份与恢复」选择历史记录，确认差异后再恢复。
 
 ## 页面
 
@@ -60,11 +65,23 @@ SweetPotatoClient.json
 
 首次安装通过内置 Git smart HTTP v2 获取完整快照。打开「更新和下载」会重新扫描差异，按选中项下载。启动时的新版提醒只比较上次成功应用的目标提交与当前上游提交。
 
-- 行内可单独操作，组内仅应用筛选结果中的已选项，底部跨组执行全部已选。应用后自动核对剩余差异。版本说明按路径显示 Git 提交原题，多组件提交收录在本次更新概览。
-- 每个 Mod 的「新增」与「禁用」可以独立选择。相似文件会相邻展示。玩家自装的 Mod 默认保留。
-- 禁用会把原件保存在该实例的历史目录。通过「备份与恢复」可逐项撤回。
-- 「更多」提供玩家配置备份和手动全量校验。普通更新失败时保留已校验的下载。
-- 首次使用会从原有清单和 `version.txt` 导入基线。旧版管理器无法理解部分更新，请避免在同一实例交替使用。
+### 确认前先看操作范围
+
+| 操作 | 会处理哪些文件 |
+|---|---|
+| 行内新增或禁用 | 仅当前一项，保留其他勾选 |
+| 应用本组已选 | 仅本组符合当前筛选条件的已选项 |
+| 应用全部已选 | 所有分组的已选项，包含被筛选隐藏或折叠的项目。可先点「查看已选」核对 |
+
+- 新增与禁用可以独立选择。名称相似只提示可能关联。只新增时请检查是否会同时加载两个版本。同名路径已被占用时，需要同时勾选禁用旧文件或先腾出路径。
+- 版本说明直接引用上游 Git 提交原文。涉及多个文件或无法明确归属的说明放在本次更新概览。
+- 可选择仅忽略本次发布或持续忽略。通过「更多 → 忽略管理」取消规则。
+
+### 备份与恢复
+
+禁用会将 Mod 移出加载目录，原件保存在实例的 `.sweetpotato/updates/` 下。单个文件可从详情中的「历史」预览恢复。手动删除且没有缓存或下载来源的文件无法还原。
+
+「更多」提供游戏选项、Mod 配置和光影设置的备份，以及手动完整性检查。配置备份不包含世界存档。普通更新失败时会保留已校验的下载。
 
 详见[更新中心的行为、状态文件和测试](docs/update-center.md)。
 
@@ -98,15 +115,18 @@ GitHub 主仓库
 
 任一源失败自动尝试下一个；贡献者从 GitHub 主仓库拉取。
 
-当前 GH Release：
+## 构建开发版
 
-```text
-v0.2.5-02500
+在 Windows 上安装 .NET 10 SDK，切换到 `review/incremental-update` 分支后，在项目根目录运行以下命令。
+
+```powershell
+dotnet build SweetPotatoClient-Manager.csproj -c Release -p:Platform=x64 -r win-x64 -o bin/Preview
+dotnet run --project Tests/Updates.Tests.csproj
 ```
 
-包含版本化和自更新 zip。
+运行 `bin/Preview/SweetPotatoClient-Manager.exe` 即可试用。测试使用临时实例和模拟下载源。
 
-## 构建
+## 打包正式安装程序
 
 ```powershell
 .\build-installer.ps1
@@ -132,15 +152,11 @@ v0.2.5-02500
 
 ## 文档
 
+- [更新中心行为与测试](docs/update-center.md)
+- [WinUI 交互与视觉规范](docs/DESIGN.md)
 - [docs/README.md](docs/README.md)
 - [docs/technical.md](docs/technical.md)
 - [docs/changelog.md](docs/changelog.md)
 - [docs/development-rules.md](docs/development-rules.md)
 - [docs/handoff.md](docs/handoff.md)
 - [docs/old-version/README.md](docs/old-version/README.md)
-
-## 当前版本
-
-```text
-v0.2.5-02500
-```
