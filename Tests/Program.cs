@@ -216,6 +216,9 @@ try
         new GitNote(new string('e',40), "similar", ["mods/Foo-2.1.jar"])]);
     Check(Find("Foo-2.0.jar", Change.Add).Notes.Single().Message == text && exact.Title == "上游原始标题" &&
         exact.Link.AbsoluteUri.EndsWith("/commit/" + b), "unaltered upstream message and commit link");
+    var annotated = Find("Foo-2.0.jar", Change.Add);
+    Check(annotated.HasNotes && annotated.NotePreview == exact.Title &&
+        !Find("Foo-1.0.jar", Change.Disable).HasNotes, "inline Git title belongs only to the exact path");
     Check(p.Overview.Count == 4 && p.Items.Sum(x => x.Notes.Count) == 1,
         "multi-path, ambiguous, unknown and similar names stay in overview");
     Check(ComponentDetails.FromName("mods/minevegas-casino-neoforge-1.21.1-1.1.5.jar",null)

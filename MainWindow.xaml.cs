@@ -246,6 +246,9 @@ public sealed partial class MainWindow : Window
             "about" => typeof(AboutPage),
             _ => typeof(OverviewPage),
         };
+        // Keep the list wide enough for the item, state and actions at desktop scaling.
+        NavView.PaneDisplayMode = tag == "client" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = tag != "client";
         ContentFrame.Navigate(pageType);
     }
 
@@ -257,6 +260,8 @@ public sealed partial class MainWindow : Window
     public void ShowInstall()
     {
         NavView.SelectedItem = null;
+        NavView.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = true;
         _currentTag = "";
         ContentFrame.Navigate(typeof(InstallPage));
     }
@@ -268,12 +273,21 @@ public sealed partial class MainWindow : Window
         GlobalInfo.IsOpen = true;
     }
 
+    private void ProfileSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var compact = e.NewSize.Width < 110;
+        CompactPlayer.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        PlayerCard.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void UpdateChrome()
     {
         PanePlayerName.Text = string.IsNullOrWhiteSpace(_context.State.PlayerName)
             ? "未设置"
             : _context.State.PlayerName;
         PaneVersion.Text = AppInfo.Version;
+        CompactPlayer.DisplayName = _context.State.PlayerName;
+        ToolTipService.SetToolTip(CompactPlayer, PanePlayerName.Text);
         foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
             item.IsEnabled = !_context.State.Busy || _currentTag != "client" || item.Tag as string == "client";
         if (_context.State.Busy && _currentTag != "client")

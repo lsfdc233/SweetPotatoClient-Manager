@@ -45,12 +45,11 @@ public sealed class UpdateItem : System.ComponentModel.INotifyPropertyChanged
     public string VersionText => Info.Version + (!Planner.Disabled(Name) ? "" :
         Kind == Change.Add && Status != "已完成" ? "   ·   新增后禁用" : "   ·   已禁用");
     public string Initial => Title.Length == 0 ? "?" : System.Globalization.StringInfo.GetNextTextElement(Title);
-    public string Section => PairHint.Length > 0 ? "可能关联" : Personal ? "玩家自装" :
-        Kind == Change.Add && Review ? "新增 · 待确认" :
-        !Planner.Mod(Name) ? "配套文件" : Kind switch
-        {
-            Change.Add => "新增", Change.Disable => "禁用", Change.Restore => "恢复", _ => "需要确认"
-        };
+    public bool HasNotes => Notes.Count > 0;
+    public string NotePreview => string.Join(Environment.NewLine, Notes.Take(2).Select(x => x.Title));
+    public string Category => Planner.Mod(Name) ? "Mod" :
+        Name.StartsWith("config/", StringComparison.OrdinalIgnoreCase) || Name == "options.txt" ? "配置" :
+        Name.StartsWith("kubejs/", StringComparison.OrdinalIgnoreCase) ? "脚本" : "资源";
     public string StateLabel => Status.Length > 0 ? Status : Ignore != "" ? "已忽略" :
         !Selectable ? Action : Selected ? "待" + Action : Personal ? "默认保留" : Review ? "待确认" : "未选择";
     private double _percent;

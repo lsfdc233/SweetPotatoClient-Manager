@@ -36,7 +36,7 @@
                 <NavigationViewItem Content="首页" Tag="home">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="更新中心" Tag="client">
+                <NavigationViewItem Content="更新和下载" Tag="client">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="启动" Tag="launch">
@@ -54,17 +54,21 @@
             </NavigationView.MenuItems>
 
             <NavigationView.PaneFooter>
-                <Border Padding="10,8" Margin="4,6,4,10" CornerRadius="10"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="当前玩家" FontSize="10"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <TextBlock x:Name="PanePlayerName" Text="读取中..." FontSize="13" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <TextBlock x:Name="PaneVersion" Text="v0.2.0-02001-winui" FontSize="10"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                    </StackPanel>
-                </Border>
+                <Grid SizeChanged="ProfileSizeChanged">
+                    <PersonPicture x:Name="CompactPlayer" Width="32" Height="32" Margin="0,6,0,14"
+                                   Visibility="Collapsed" HorizontalAlignment="Center"/>
+                    <Border x:Name="PlayerCard" Padding="10,8" Margin="4,6,4,10" CornerRadius="10"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="当前玩家" FontSize="10"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                            <TextBlock x:Name="PanePlayerName" Text="读取中..." FontSize="13" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="PaneVersion" FontSize="10"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </NavigationView.PaneFooter>
 
             <Grid>

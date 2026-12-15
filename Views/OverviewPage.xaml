@@ -75,7 +75,7 @@
                     <StackPanel Spacing="4">
                         <TextBlock Text="发布状态" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                         <TextBlock x:Name="BehindText" Text="-" FontSize="18" FontWeight="SemiBold"/>
-                        <TextBlock Text="打开更新中心核对差异" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                        <TextBlock Text="打开「更新和下载」核对差异" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                     </StackPanel>
                 </Border>
                 <Border Grid.Column="3" Padding="15" CornerRadius="14"

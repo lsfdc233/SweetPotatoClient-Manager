@@ -41,7 +41,7 @@
                     <TextBlock x:Name="CurrentVersionText" Text="-" FontSize="11"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="打开更新中心" Click="CheckUpdateClicked"/>
+                        <Button Content="打开更新和下载" Click="CheckUpdateClicked"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

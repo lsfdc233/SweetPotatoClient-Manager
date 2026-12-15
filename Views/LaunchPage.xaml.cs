@@ -112,7 +112,7 @@ public sealed partial class LaunchPage : Page
         {
             _context.StartingGame = true;
             if (new SweetPotatoManager.Services.Updates.UpdateStore(version.Directory).HasJournal)
-                throw new IOException("上次更新中断，请先打开更新中心恢复。");
+                throw new IOException("上次更新中断，请先打开「更新和下载」恢复。");
             NotificationService.Show("开始启动游戏", version.Name);
             var process = await MinecraftLauncher.LaunchAsync(
                 version,

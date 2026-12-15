@@ -126,7 +126,7 @@ public sealed class ManagerContext
             if (State.Client != previous || State.ClientPath != path || State.Busy) return;
             PublishClientStatus(path, previous.LocalVersion, latest, previous.Pending);
             if (!latest.Equals(previous.LocalVersion, StringComparison.OrdinalIgnoreCase))
-                NotificationService.Show("整合包有新发布", $"目标 {latest[..8]}，打开更新中心查看文件差异。");
+                NotificationService.Show("整合包有新发布", $"目标 {latest[..8]}，打开「更新和下载」查看文件差异。");
         }
         catch (Exception ex) { AddLog("检查上游版本失败 " + ex.Message); }
     }

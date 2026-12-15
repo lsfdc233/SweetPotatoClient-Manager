@@ -7,11 +7,6 @@ using Windows.Storage.Streams;
 
 namespace SweetPotatoManager.Views;
 
-public sealed class ComponentGroup(string name, IEnumerable<UpdateItem> items) : List<UpdateItem>(items)
-{
-    public string Label => $"{name}    {Count}" + (name == "可能关联" ? "    ·    可分别勾选" : "");
-}
-
 public sealed partial class ClientPage
 {
     private async void IconChanged(FrameworkElement sender, DataContextChangedEventArgs args)
@@ -66,6 +61,7 @@ public sealed partial class ClientPage
     {
         if (_displayed is not { } plan || Busy) return;
         var panel = new StackPanel { Spacing = 10, MaxWidth = 455 };
+        panel.Children.Add(Paragraph($"上次应用 {Short(plan.Baseline.Applied)}    上游 {Short(plan.Target)}", 13));
         panel.Children.Add(Paragraph(plan.Note, 13));
         if (plan.Notes.Count == 0) panel.Children.Add(Paragraph("未获取到 Git 提交说明。"));
         if (plan.Overview.Count > 0)
