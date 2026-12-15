@@ -8,6 +8,7 @@ namespace SweetPotatoManager.Views;
 
 public sealed partial class ClientPage : Page
 {
+    internal PageSearch Search { get; } = new("搜索 Mod、版本或文件名", "搜索更新");
     private readonly ManagerContext _context = AppServices.RequireContext();
     private UpdateEngine? _engine;
     private UpdatePlan? _plan;
@@ -24,6 +25,7 @@ public sealed partial class ClientPage : Page
     public ClientPage()
     {
         InitializeComponent();
+        Search.Edited += FiltersEdited;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
@@ -39,7 +41,7 @@ public sealed partial class ClientPage : Page
                 Message.Text = "请从安装页选择已有实例或安装整合包。";
                 Enable(Tools, false);
                 Enable(FilterBar, false);
-                HistoryButton.IsEnabled = false;
+                Search.Enabled = false;
                 Subtitle.Text = "请先选择游戏实例";
                 ActionBar.Visibility = Visibility.Collapsed;
                 return;
@@ -59,6 +61,7 @@ public sealed partial class ClientPage : Page
     {
         Notice.Visibility = Visible(title != "");
         Headline.Text = title;
+        Headline.Visibility = Visible(title.Length != 0);
         Message.Text = message;
         Message.Visibility = Visible(message != "");
         ReadOverview.Visibility = ErrorDetails.Visibility = Visibility.Collapsed;
@@ -109,32 +112,26 @@ public sealed partial class ClientPage : Page
         _cancel = cancel;
         _context.State.Busy = true;
         ClearRetry();
-        ShowMessage("正在准备…");
+        ShowMessage("");
         Enable(FilterBar, false);
         Enable(Tools, false);
-        Enable(Chips, false);
-        Rows.IsEnabled = BackButton.IsEnabled = false;
-        CancelButton.IsEnabled = true;
-        CancelButton.Visibility = Bar.Visibility = Visibility.Visible;
-        Bar.IsIndeterminate = true;
+        Chips.IsHitTestVisible = Search.Enabled = false;
+        Rows.IsEnabled = BackButton.IsEnabled = ResetResults.IsEnabled = false;
+        Activity.Start("正在准备…", cancel);
         Summarize();
         var running = execution?.Selected.ToList() ?? [];
+        ActionBar.Visibility = Visible(running.Count > 0);
         HintText.Visibility = Visibility.Collapsed;
         Summary.Text = running.Count == 0 ? "" : $"本次执行 {running.Count} 项   ·   {UpdatePlan.Describe(running)}";
         var progress = new Progress<Transfer>(t =>
         {
             if (_cancel != cancel || running.FirstOrDefault()?.Status == "已完成") return;
-            var index = t.Phase is "下载" or "校验" or "正在重试" ? t.Index + 1 : t.Index;
-            Headline.Text = t.Count > 0 ? $"{t.Phase}  ·  {index} / {t.Count}" : t.Phase;
-            Bar.IsIndeterminate = t.Count == 0;
-            Bar.Value = t.Percent;
-            if (t.Phase == "应用") CancelButton.IsEnabled = false;
             var matches = running.Where(x => t.File != "" && (t.Phase == "应用"
                 ? x.After == t.File || x.Before == t.File : x.Desired?.SourcePath == t.File)).ToList();
             ActiveTransfer.Content = matches.FirstOrDefault();
             ActiveTransfer.Visibility = Visible(matches.Count > 0);
-            Message.Text = matches.Count > 0 ? "" : t.File;
-            Message.Visibility = Visible(Message.Text != "");
+            Activity.Report(t, matches.Count == 0);
+            Notice.Visibility = Visible(matches.Count > 0 || t.Phase == "下载");
             TransferText.Visibility = Visible(t.Phase == "下载");
             TransferText.Text = $"{SizeText(t.Bytes)} / {(t.Size is long n ? SizeText(n) : "大小待定")}   ·   {SizeText((long)t.Speed)}/s   ·   共收到 {SizeText(t.TotalBytes)}";
             foreach (var item in matches)
@@ -167,12 +164,13 @@ public sealed partial class ClientPage : Page
             _cancel = null;
             _context.State.Busy = false;
             ActiveTransfer.Content = null;
-            ActiveTransfer.Visibility = CancelButton.Visibility = Bar.Visibility = TransferText.Visibility = Visibility.Collapsed;
+            Activity.Finish();
+            ActiveTransfer.Visibility = TransferText.Visibility = Visibility.Collapsed;
             Enable(FilterBar, true);
             Enable(Tools, true);
-            Enable(Chips, true);
-            BackButton.IsEnabled = Rows.IsEnabled = true;
-            Search.IsEnabled = ChooseButton.IsEnabled = FilterButton.IsEnabled = _plan != null;
+            Chips.IsHitTestVisible = true;
+            BackButton.IsEnabled = Rows.IsEnabled = ResetResults.IsEnabled = true;
+            Search.Enabled = ChooseButton.IsEnabled = FilterButton.IsEnabled = _plan != null;
             OverviewButton.IsEnabled = _plan?.IsRelease == true;
             RulesMenu.IsEnabled = _plan?.Mode == PlanMode.Update;
             RepairMenu.IsEnabled = HistoryMenu.IsEnabled = _returnTo == null;
@@ -215,7 +213,7 @@ public sealed partial class ClientPage : Page
         _beforeSelected = saved?.BeforeSelected;
         _beforeSelectedView = saved?.BeforeView;
         _unfiltered = saved?.Unfiltered;
-        SetFilters(saved?.Filters ?? new("", 0, 0, 0));
+        SetFilters(saved?.Filters ?? new(plan.Mode == PlanMode.Update ? Search.Text : "", 0, 0, 0));
         _filtering = saved != null && (Search.Text.Length > 0 || FileFilter.SelectedIndex + ActionFilter.SelectedIndex + StateFilter.SelectedIndex > 0);
         PageTitle.Text = plan.Mode switch
         {
@@ -223,8 +221,9 @@ public sealed partial class ClientPage : Page
             PlanMode.Repair => "文件完整性检查",
             _ => "更新和下载"
         };
+        Search.SetHint(Restoring ? "搜索恢复项目或文件名" : "搜索 Mod、版本或文件名", Restoring ? "搜索恢复项目" : "搜索更新");
         BackButton.Visibility = Visible(_returnTo != null);
-        HistoryButton.Visibility = CheckButton.Visibility = Visible(_returnTo == null);
+        CheckButton.Visibility = Visible(_returnTo == null);
         if (Restoring) ShowMessage("仅预览，尚未修改文件", plan.Note);
         else if (plan.Mode == PlanMode.Repair) ShowMessage("已检查全部受管文件", plan.Note);
         else if (plan.NewRelease && plan.Overview.Count != 0)
@@ -261,7 +260,13 @@ public sealed partial class ClientPage : Page
         var chosen = _plan?.Selected.ToArray() ?? [];
         var issue = _plan?.ValidateSelection();
         var count = chosen.Length;
-        var filtered = chosen.Except(VisibleChoices).Count();
+        var visible = VisibleChoices.ToList();
+        var marked = visible.Count(x => x.Selected);
+        SelectResults.IsEnabled = !Busy && visible.Count != 0;
+        SelectResults.Content = _filtering ? "全选当前结果" : "全选";
+        SelectResults.IsChecked = marked == 0 ? false : marked == visible.Count ? true : null;
+        ToolTipService.SetToolTip(SelectResults, $"当前结果已选 {marked} / {visible.Count} 项，含折叠组，保留筛选外的选择");
+        var filtered = chosen.Except(visible).Count();
         var collapsed = _sections.Where(s => !s.Expanded).Sum(s => s.Items.Count(x => x.CanCheck && x.Selected));
         var hints = new List<string>();
         if (filtered > 0) hints.Add($"{filtered} 项在筛选外");
@@ -284,6 +289,7 @@ public sealed partial class ClientPage : Page
         ApplyButton.IsEnabled = !Busy && count > 0 && issue == null;
         ApplyButton.Visibility = Visible(!Busy && _retry == null && count > 0);
         RetryButton.Visibility = Visible(!Busy && _retry != null);
+        ActionBar.Visibility = Visible(Busy ? Summary.Text.Length != 0 : count != 0 || _retry != null || _beforeSelected != null);
         CheckButton.Style = (Style)Application.Current.Resources[count == 0 && _retry == null && !Busy ? "AccentButtonStyle" : "DefaultButtonStyle"];
         CheckButton.Content = _plan == null ? "检查更新" : "重新检查";
     }
@@ -330,15 +336,13 @@ public sealed partial class ClientPage : Page
         {
             foreach (var row in chosen) { row.Percent = 0; row.Status = "等待"; }
             var backup = await Task.Run(() => _engine!.ApplyAsync(execution, report, ct), ct);
-            CancelButton.IsEnabled = false;
+            Activity.LockCancellation();
             ActiveTransfer.Visibility = TransferText.Visibility = Visibility.Collapsed;
             foreach (var row in chosen) row.Status = "已完成";
             var title = (backup.Outcome ?? (Restoring ? "已恢复" : "已应用")) + $" · {chosen.Length} 项 · {UpdatePlan.Describe(chosen)}";
             _context.AddLog(Restoring ? title : title + " · " + execution.Target);
             NotificationService.UpdateCompleted("整合包", title);
-            Headline.Text = title;
-            Message.Text = "正在核对剩余变更…";
-            Message.Visibility = Visibility.Visible;
+            ShowMessage(title, "正在核对剩余变更…");
             // A completed transaction must never be offered for download or execution again when refresh fails.
             if (_returnTo != null) _returnDirty = true;
             await RefreshAppliedAsync(saved, title, backup);
@@ -360,6 +364,7 @@ public sealed partial class ClientPage : Page
         catch (Exception ex)
         {
             _plan = null;
+            ResetResults.Visibility = Visibility.Collapsed;
             Rows.ItemsSource = null;
             _sections.Clear();
             Failure(ex, null, "重试核对");
@@ -383,5 +388,4 @@ public sealed partial class ClientPage : Page
     private async void CheckClicked(object sender, RoutedEventArgs e) => await Scan(false);
     private async void RetryClicked(object sender, RoutedEventArgs e) { if (_retry != null) await _retry(); }
     private async void NoticeClicked(object sender, RoutedEventArgs e) { if (_noticeAction != null) await _noticeAction(); }
-    private void CancelClicked(object sender, RoutedEventArgs e) => _cancel?.Cancel();
 }

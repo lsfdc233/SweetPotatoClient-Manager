@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using SweetPotatoManager.Services.Updates;
 
@@ -25,6 +24,10 @@ public sealed partial class TimelineNode : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, args) => Bind(args.NewValue as HistoryRow);
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_row != null) Draw(_row, Card.IsExpanded);
+        };
     }
 
     private void Bind(HistoryRow? row)
@@ -44,27 +47,25 @@ public sealed partial class TimelineNode : UserControl
             var current = e.Type == EventType.Combination && e.Target?.Current == true;
             Day.Text = row.Day;
             Day.Visibility = row.Day == "" ? Visibility.Collapsed : Visibility.Visible;
-            Title.Text = group.Title + (current ? "   ·   当前组合" : "");
-            Title.Foreground = (Brush)Application.Current.Resources[current ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush"];
-            Summary.Text = multiple ? $"{group.Events[^1].Run!.Start.LocalDateTime:HH:mm} – {e.Time.LocalDateTime:HH:mm}   ·   " + group.Summary : e.Summary;
-            TypeIcon.Glyph = e.Type switch
+            Title.Text = group.Title;
+            Badge.Visibility = Active.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
+            Summary.Text = group.Summary;
+            if (!multiple && e.Run != null && e.Warning)
             {
-                EventType.Run when e.Warning => "\uE7BA",
-                EventType.Run when e.Run!.Result == RunResult.Success => "\uE73E",
-                EventType.Run => "\uE9CE",
-                EventType.Backup => "\uE74E",
-                EventType.Combination => "\uE81C",
-                EventType.Version => "\uE8F1",
-                _ => e.Requested != null ? "\uE7A7" : "\uE895"
-            };
-            Card.Margin = row.Child ? new Thickness(-1, 0, -1, 0) : new Thickness(96, 0, 8, 6);
+                var parts = e.Summary.Split(" · ", 2);
+                if (parts[0] != e.Title) Title.Text += " · " + parts[0];
+                Summary.Text = parts.Length > 1 ? parts[1] : "";
+            }
+            Summary.Visibility = Summary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Clock.Text = multiple ? $"{group.Events[^1].Run!.Start.LocalDateTime:HH:mm} – {e.Time.LocalDateTime:HH:mm}" : row.Clock;
+            Card.Margin = row.Child ? new Thickness(-1, 0, -1, 0) : new Thickness(36, 0, 8, 6);
             Card.CornerRadius = new CornerRadius(row.Child ? 0 : 7);
             Above.Visibility = row.Day == "" ? Visibility.Visible : Visibility.Collapsed;
             var success = e.Run?.Result == RunResult.Success;
             Success.Visibility = success ? Visibility.Visible : Visibility.Collapsed;
             Failure.Visibility = e.Warning ? Visibility.Visible : Visibility.Collapsed;
-            Neutral.Visibility = !e.Warning && !success ? Visibility.Visible : Visibility.Collapsed;
-            AutomationProperties.SetName(Card, $"{row.Day} {row.Clock} {Title.Text} {Summary.Text}");
+            Neutral.Visibility = !current && !e.Warning && !success ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetName(Card, $"{row.Day} {Clock.Text} {Title.Text} {(current ? "当前组合" : "")} {Summary.Text}");
             Card.IsExpanded = row.Page.IsOpen(row.Key);
             if (Card.IsExpanded) Fill(row);
             Draw(row, Card.IsExpanded);
@@ -75,8 +76,7 @@ public sealed partial class TimelineNode : UserControl
     private void Draw(HistoryRow row, bool expanded)
     {
         var group = row.Group.Multiple;
-        Clock.Text = group && expanded ? "" : row.Clock;
-        var size = group ? 16 : row.Child ? 9 : 11;
+        var size = group ? 16 : row.Child ? 9 : 12;
         Point.Width = Point.Height = size;
         Point.Margin = new Thickness(0, -size / 2d, 0, 0);
         foreach (var dot in new[] { Success, Failure, Neutral })
@@ -87,6 +87,14 @@ public sealed partial class TimelineNode : UserControl
         Below.Visibility = row.Last && !(group && expanded) ? Visibility.Collapsed : Visibility.Visible;
         for (var i = 1; i < Axis.Children.Count; i++)
             Axis.Children[i].Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        MeasureMarker();
+    }
+
+    private void HeadingChanged(object sender, SizeChangedEventArgs args)
+    {
+        var compact = args.NewSize.Width < 300;
+        Grid.SetColumn(Clock, compact ? 0 : 1);
+        Grid.SetRow(Clock, compact ? 1 : 0);
         MeasureMarker();
     }
 
@@ -102,7 +110,6 @@ public sealed partial class TimelineNode : UserControl
         if (height <= 0) return;
         var y = Math.Round(height / 2);
         Marker.RowDefinitions[0].Height = new GridLength(y);
-        Clock.Margin = new Thickness(0, y - 9, 0, 0);
         Marker.Height = _row.Group.Multiple && Card.IsExpanded ? height :
             Card.ActualHeight + Card.Margin.Bottom;
     }
@@ -150,7 +157,7 @@ public sealed partial class TimelineNode : UserControl
                 panel.Children.Add(child);
             }
             if (index == entries.Count) return;
-            var more = new Button { Content = $"继续显示 · 剩余 {entries.Count - index} 次", Margin = new Thickness(96, 6, 0, 6) };
+            var more = new Button { Content = $"继续显示 · 剩余 {entries.Count - index} 次", Margin = new Thickness(16, 6, 0, 6) };
             more.Click += (_, _) => { panel.Children.Remove(more); Append(); };
             panel.Children.Add(more);
         }

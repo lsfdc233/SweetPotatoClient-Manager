@@ -129,8 +129,25 @@ try
     Check(File.ReadAllText(store.Resolve("mods/a.jar")) == "v1", "history original");
     var sizes = engine.BackupSizes();
     Check(sizes.SequenceEqual([(1, 6L), (1, 5L), (0, 0L)]), "configuration estimate matches files and bytes");
-    engine.Backup(true, true, false, _ => {}, default);
+    var countBefore = store.Snapshots().Count();
+    using (var abort = new CancellationTokenSource())
+    {
+        try
+        {
+            engine.CreateBackup(true, true, false, t => { if (t.Index == 1) abort.Cancel(); }, abort.Token);
+            throw new Exception("expected canceled backup");
+        }
+        catch (OperationCanceledException) { }
+        Check(store.Snapshots().Count() == countBefore, "cancel after first config file publishes no partial backup");
+    }
+    var progress = new List<Transfer>();
+    var savedBackup = engine.CreateBackup(true, true, false, progress.Add, default);
     var config = engine.History().First(x => x.Title.Contains("配置备份"));
+    Check(savedBackup.Count == 2 && config.Path == savedBackup.Path &&
+        engine.Timeline(default).Filter(new(Type: EventType.Backup)).Count(x => x.Events[0].Target?.Path == savedBackup.Path) == 1,
+        "backup receipt identifies the exact new timeline event");
+    Check(progress[0].Index == 0 && progress[^1] is { Phase: "保存备份", Percent: 100 } &&
+        progress.Any(x => x.File != "" && x.Percent == 50), "small backups report file, progress and save boundary");
     Put("options.txt", "new", false);
     Put("config/game.toml", "local", false);
     var oneConfig = engine.History("options.txt").First(x => x.Title.Contains("配置备份"));

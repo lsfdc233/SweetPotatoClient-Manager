@@ -9,6 +9,7 @@ namespace SweetPotatoManager.Views;
 
 public sealed partial class HistoryPage : Page
 {
+    internal PageSearch Search { get; } = new("搜索历史、Mod 名称、ID 或文件名", "搜索历史");
     private readonly ManagerContext _context = AppServices.RequireContext();
     private readonly HashSet<string> _expanded = [];
     private readonly Dictionary<string, int> _displayed = [];
@@ -30,6 +31,7 @@ public sealed partial class HistoryPage : Page
     public HistoryPage()
     {
         InitializeComponent();
+        Search.Edited += FilterChanged;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         // Direct input takes precedence over delayed virtualized-list positioning.
         AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, _) => _render++), true);
@@ -41,7 +43,8 @@ public sealed partial class HistoryPage : Page
             {
                 Current.Text = "";
                 Empty.Text = "请先在安装页选择游戏实例。";
-                Body.IsHitTestVisible = false;
+                Search.Enabled = Body.IsHitTestVisible = false;
+                BackupButton.IsEnabled = RefreshButton.IsEnabled = FilterButton.IsEnabled = CollapseAll.IsEnabled = false;
                 return;
             }
             _engine ??= new(Root, new RepositoryService());
@@ -74,20 +77,21 @@ public sealed partial class HistoryPage : Page
         Text = text, TextWrapping = TextWrapping.Wrap, FontSize = size, IsTextSelectionEnabled = true
     };
 
-    private async Task Work(Func<Action<Transfer>, CancellationToken, Task> work)
+    private async Task Work(string title, Func<Action<Transfer>, CancellationToken, Task> work)
     {
         if (Busy || _context.State.Busy || _engine == null) return;
         using var cancel = new CancellationTokenSource();
         _cancel = cancel;
         _context.State.Busy = true;
-        List.IsEnabled = Tools.IsHitTestVisible = false;
-        Error.Visibility = CollapseAll.Visibility = Visibility.Collapsed;
-        Bar.Visibility = Cancel.Visibility = Visibility.Visible;
+        List.IsEnabled = Tools.IsHitTestVisible = Search.Enabled = ResetResults.IsEnabled = false;
+        BackupButton.IsEnabled = RefreshButton.IsEnabled = CollapseAll.IsEnabled = FilterButton.IsEnabled = false;
+        Error.Visibility = Success.Visibility = Visibility.Collapsed;
+        Activity.Start(title, cancel);
         try
         {
             IProgress<Transfer> progress = new Progress<Transfer>(t =>
             {
-                if (cancel == _cancel) Footer.Text = $"{t.Phase}  {t.Index} / {t.Count}";
+                if (cancel == _cancel) Activity.Report(t);
             });
             await work(progress.Report, cancel.Token);
         }
@@ -101,17 +105,17 @@ public sealed partial class HistoryPage : Page
         {
             _cancel = null;
             _context.State.Busy = false;
-            List.IsEnabled = Tools.IsHitTestVisible = true;
-            Bar.Visibility = Cancel.Visibility = Visibility.Collapsed;
-            CollapseAll.Visibility = Visibility.Visible;
+            Activity.Finish();
+            List.IsEnabled = Tools.IsHitTestVisible = Search.Enabled = ResetResults.IsEnabled = true;
+            BackupButton.IsEnabled = RefreshButton.IsEnabled = FilterButton.IsEnabled = true;
+            UpdateCollapse();
         }
     }
 
     private async Task Refresh(Location? resume = null)
     {
-        await Work(async (_, ct) =>
+        await Work("正在核对 Mod 组合与历史原件…", async (_, ct) =>
         {
-            Footer.Text = "正在核对 Mod 组合与历史原件…";
             var timeline = await Task.Run(() => _engine!.Timeline(ct), ct);
             _timeline = timeline;
             Current.Text = timeline.Current is { } point ? $"当前组合 · {point.Count} 个 Mod 文件" : "当前组合待核对";
@@ -167,13 +171,19 @@ public sealed partial class HistoryPage : Page
             rows.Add(new(this, groups[i], day, Last: last));
         }
         Previous.Visibility = _previous.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Clear.Visibility = filter == new HistoryFilter() ? Visibility.Collapsed : Visibility.Visible;
-        var count = new[] { filter.Errors, filter.Restorable, filter.Offline, filter.Days > 0 }.Count(x => x);
-        FilterCount.Text = count > 0 ? $"筛选 {count}" : "筛选";
+        var active = new List<(string, Action)>();
+        foreach (var menu in new[] { Kinds, Period })
+            if (menu.SelectedIndex > 0) active.Add((menu.SelectedItem.ToString()!, () => menu.SelectedIndex = 0));
+        foreach (var box in new[] { ErrorsOnly, CanRestore, LocalOnly })
+            if (box.IsChecked == true) active.Add((box.Content.ToString()!, () => { box.IsChecked = false; FilterChanged(); }));
+        ListLayout.Conditions(Chips, FilterCount, active, () => ClearClicked(this, new()));
+        ResetResults.Visibility = rows.Count == 0 && filter != new HistoryFilter() ? Visibility.Visible : Visibility.Collapsed;
         Empty.Text = rows.Count == 0 ? "没有符合条件的历史记录" : "";
-        Footer.Text = $"{groups.Sum(g => g.Events.Count)} 条记录  ·  " +
-            (filter.Type == EventType.Version ? "时间为记录版本的时间，恢复前会重新核对。" : "仅在本机分析。时间相邻不代表因果关系。");
+        CountLabel.Text = $"{groups.Sum(g => g.Events.Count)} 条记录";
+        Footer.Text = rows.Count == 0 ? "" : filter.Type == EventType.Version
+            ? "时间为记录版本的时间，恢复前会重新核对。" : "仅在本机分析。时间相邻不代表因果关系。";
         List.ItemsSource = rows;
+        UpdateCollapse();
         var version = ++_render;
         if (resume == null) Scroller?.ChangeView(null, 0, null, true);
         else Restore(resume, version);
@@ -213,7 +223,8 @@ public sealed partial class HistoryPage : Page
             x.Group.Events.Any(item => item.Id == location.Key));
         if (row == null) { scroll.ChangeView(null, location.Offset, null, true); return; }
         List.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
-        foreach (var wait in new[] { 35, 240 })
+        // Nested WinUI expanders can still be animating after the first layout pass.
+        foreach (var wait in new[] { 35, 240, 220 })
         {
             await Task.Delay(wait);
             if (!IsLoaded || _render != version) return;
@@ -238,6 +249,7 @@ public sealed partial class HistoryPage : Page
     {
         if (open) _expanded.Add(key);
         else _expanded.Remove(key);
+        UpdateCollapse();
         var version = ++_render;
         var top = Y(node);
         if (top < 0 || top >= List.ActualHeight || Scroller is not { } scroll) return;
@@ -297,10 +309,19 @@ public sealed partial class HistoryPage : Page
     private void BodySizeChanged(object sender, SizeChangedEventArgs e)
     {
         var narrow = e.NewSize.Width < 570;
-        Body.Padding = new Thickness(narrow ? 12 : 28, 18, narrow ? 12 : 28, 12);
+        Body.Padding = ListLayout.Padding(e.NewSize.Width);
         Grid.SetRow(LastGood, narrow ? 1 : 0);
         Grid.SetColumn(LastGood, narrow ? 0 : 1);
-        Search.PlaceholderText = narrow ? "搜索历史" : "搜索历史、Mod 名称、ID 或文件名";
+        Grid.SetColumnSpan(LastGood, narrow ? 2 : 1);
+    }
+
+    private void UpdateCollapse() =>
+        CollapseAll.IsEnabled = !Busy && List.Items.OfType<HistoryRow>().Any(row => IsOpen(row.Key));
+
+    private void ResetResultsClicked(object sender, RoutedEventArgs e)
+    {
+        SetFilter(new());
+        Render();
     }
 
     private void CollapseClicked(object sender, RoutedEventArgs e)
@@ -314,7 +335,7 @@ public sealed partial class HistoryPage : Page
     private void ClearClicked(object sender, RoutedEventArgs e)
     {
         FilterMenu.Hide();
-        SetFilter(new());
+        SetFilter(new(Search.Text));
         Render();
     }
 
@@ -325,8 +346,6 @@ public sealed partial class HistoryPage : Page
 
     private void FilterClicked(object sender, RoutedEventArgs e) => FilterChanged();
     private void KindChanged(object sender, SelectionChangedEventArgs e) => FilterChanged();
-    private void SearchChanged(object sender, TextChangedEventArgs e) => FilterChanged();
-    private void CancelClicked(object sender, RoutedEventArgs e) => _cancel?.Cancel();
     private async void RefreshClicked(object sender, RoutedEventArgs e)
     {
         if (!Busy) await Refresh(Capture());

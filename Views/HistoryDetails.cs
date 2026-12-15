@@ -43,17 +43,23 @@ public sealed partial class HistoryPage
                 body.Add(ActionButton("查看当时的组合", () => Jump(_timeline!.Groups.SelectMany(g => g.Events)
                     .FirstOrDefault(x => x.Type == EventType.Combination && x.Target?.StateKey == e.Target.StateKey)?.Id, row.Key)));
             if (e.Changes.Length > 0)
-                body.Add(Fold($"此前操作 ({e.Changes.Length}) · 仅供核对时间", Paragraph(string.Join("\n", e.Changes), 13)));
+                body.Add(Paragraph($"此前操作 ({e.Changes.Length}) · 仅供核对时间\n" + string.Join("\n", e.Changes), 13));
             if (e.Warning && _timeline!.Scan.Runs.Any(x => x.End < run.End && x.Result == RunResult.Success))
                 body.Add(ActionButton("定位上次成功记录", () => LocateGood(run.End, row.Key)));
 
-            var evidence = new StackPanel { Spacing = 6 };
-            evidence.Children.Add(Paragraph(run.Evidence.Length == 0 ? "未找到明确的状态标记。" : string.Join("\n\n", run.Evidence), 13));
+            var evidence = new StackPanel { Spacing = 4 };
+            evidence.Children.Add(new TextBlock { Text = "判断依据", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            // Keep the decisive lines visible. Original source links stay within the same event.
+            var excerpts = run.Evidence.Distinct().Take(3)
+                .Select(line => line.Length <= 160 ? line : line[..157] + "…");
+            evidence.Children.Add(Paragraph(run.Evidence.Length == 0 ? "未找到明确的状态标记。" : string.Join("\n", excerpts), 13));
+            if (run.Sources.Any(x => x != "管理器启动记录"))
+                evidence.Children.Add(new TextBlock { Text = "定位原始日志", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             foreach (var source in run.Sources)
             {
                 if (source == "管理器启动记录") { evidence.Children.Add(Paragraph(source, 13)); continue; }
-                var link = new HyperlinkButton { Content = new TextBlock { Text = source, TextWrapping = TextWrapping.Wrap },
-                    Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Left };
+                var link = new HyperlinkButton { Content = new TextBlock { Text = source, FontSize = 13, TextWrapping = TextWrapping.Wrap },
+                    MinHeight = 22, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Left };
                 link.Click += async (_, _) =>
                 {
                     try
@@ -68,7 +74,7 @@ public sealed partial class HistoryPage
                 ToolTipService.SetToolTip(link, "在文件夹中定位原始日志");
                 evidence.Children.Add(link);
             }
-            body.Add(Fold("判断依据与原始日志", evidence));
+            body.Add(evidence);
         }
         else if (e.Type == EventType.Version && e.Target is { File: { } file } version)
         {

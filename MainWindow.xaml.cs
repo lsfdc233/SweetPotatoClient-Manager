@@ -28,6 +28,7 @@ public sealed partial class MainWindow : Window
         PaneVersion.Text = AppInfo.Version;
         ResizeAndCenter(1180, 800);
         ApplyBackdrop();
+        ConfigureCaption();
 
         RootGrid.Loaded += MainWindow_Loaded;
     }

@@ -24,7 +24,10 @@ internal static class TimelineTests
         Operation Latest() => store.Operations().OrderByDescending(x => x.Time).First();
         var firstUpdate = await Scan();
         await Apply(firstUpdate);
-        var updated = engine.Timeline(default).Current!;
+        var result = engine.Timeline(default);
+        var updated = result.Current!;
+        check(result.Filter(new(Type: EventType.Operation)).First().Title == "已更新 Orbit",
+            "one-file event names the actual component and action");
         check(updated.StateKey != initial.StateKey && Latest().FromState == initial.StateKey && Latest().ToState == updated.StateKey,
             "verified release records the actual before and after states");
         var restore = Restore(initial);

@@ -29,7 +29,7 @@ public sealed partial class ClientPage
             PageTitle.Text = "恢复预览";
             Subtitle.Text = "正在核对本地文件…";
             Empty.Text = "";
-            HistoryButton.Visibility = CheckButton.Visibility = Visibility.Collapsed;
+            ResetResults.Visibility = CheckButton.Visibility = Visibility.Collapsed;
             BackButton.Content = "← 返回历史与恢复";
             BackButton.Visibility = Visibility.Visible;
             await PreviewAsync(entry, null);

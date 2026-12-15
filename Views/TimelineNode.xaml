@@ -8,31 +8,40 @@
         <TextBlock x:Name="Day" Margin="2,10,0,10" FontWeight="SemiBold" FontSize="15" Visibility="Collapsed"/>
         <Grid Grid.Row="1" x:Name="Track">
             <Expander x:Name="Card" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                      Margin="96,0,8,6" Padding="0" SizeChanged="Measured" Expanding="Expanding" Collapsed="CollapsedCard">
+                      Margin="36,0,8,6" Padding="0" SizeChanged="Measured" Expanding="Expanding" Collapsed="CollapsedCard">
                 <Expander.Header>
-                    <Grid Margin="0,9,0,9" x:Name="Heading" SizeChanged="Measured" ColumnSpacing="12" MinHeight="44">
+                    <Grid Margin="0,8" x:Name="Heading" SizeChanged="HeadingChanged" ColumnSpacing="10" MinHeight="44">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon x:Name="TypeIcon" FontSize="17" VerticalAlignment="Top" Margin="0,4,0,0"/>
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock x:Name="Title" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                            <TextBlock x:Name="Summary" FontSize="12" TextWrapping="Wrap"
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid HorizontalAlignment="Left" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock x:Name="Title" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <Border x:Name="Badge" Grid.Column="1" VerticalAlignment="Center" Padding="7,2" CornerRadius="4"
+                                        Background="{ThemeResource AccentFillColorDefaultBrush}" Visibility="Collapsed">
+                                    <TextBlock Text="当前组合" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+                                </Border>
+                            </Grid>
+                            <TextBlock x:Name="Summary" FontSize="13" TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </StackPanel>
+                        <TextBlock x:Name="Clock" Grid.Column="1" VerticalAlignment="Center"
+                                   FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </Grid>
                 </Expander.Header>
             </Expander>
             <Canvas IsHitTestVisible="False">
                 <StackPanel x:Name="Axis">
-                    <Grid x:Name="Marker" HorizontalAlignment="Left" Width="92" Height="64">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="62"/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions>
+                    <Grid x:Name="Marker" HorizontalAlignment="Left" Width="32" Height="64">
                         <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <TextBlock x:Name="Clock" Grid.RowSpan="3" VerticalAlignment="Top" Margin="0,23,0,0"
-                                   HorizontalAlignment="Right" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <Rectangle Grid.Column="1" Width="2" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" x:Name="Above"/>
-                        <Rectangle Grid.Column="1" Grid.Row="2" Width="2" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" x:Name="Below"/>
-                        <Grid Grid.Column="1" Grid.Row="1" x:Name="Point" Height="12" Margin="0,-6,0,0">
+                        <Rectangle Width="2" Fill="{ThemeResource ControlStrongFillColorDefaultBrush}" Opacity="0.58" x:Name="Above"/>
+                        <Rectangle Grid.Row="2" Width="2" Fill="{ThemeResource ControlStrongFillColorDefaultBrush}" Opacity="0.58" x:Name="Below"/>
+                        <Grid Grid.Row="1" x:Name="Point" Height="12" Margin="0,-6,0,0">
+                            <Ellipse x:Name="Active" Stroke="{ThemeResource AccentFillColorDefaultBrush}" Fill="{ThemeResource AccentFillColorDefaultBrush}"/>
                             <Ellipse x:Name="Success" Stroke="{ThemeResource SystemFillColorSuccessBrush}" Fill="{ThemeResource SystemFillColorSuccessBrush}"/>
                             <Ellipse x:Name="Failure" Stroke="{ThemeResource SystemFillColorCriticalBrush}" Fill="{ThemeResource SystemFillColorCriticalBrush}"/>
                             <Ellipse x:Name="Neutral" Stroke="{ThemeResource TextFillColorSecondaryBrush}" Fill="{ThemeResource TextFillColorSecondaryBrush}"/>

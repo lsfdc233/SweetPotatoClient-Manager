@@ -215,7 +215,7 @@
                 </ScrollViewer>
             </Grid>
         </SplitView.Pane>
-        <Grid Padding="28,10,28,12" RowSpacing="8" x:Name="PageGrid" SizeChanged="PageSizeChanged">
+        <Grid Padding="28,14,28,12" x:Name="PageGrid" SizeChanged="PageSizeChanged">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -223,81 +223,23 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <Grid x:Name="FilterBar" ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="Search" PlaceholderText="搜索 Mod、版本和文件" TextChanging="SearchChanged"/>
-                <Button Grid.Column="1" x:Name="FilterButton" Style="{StaticResource Quiet}" AutomationProperties.Name="筛选">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE71C;" FontSize="15"/>
-                        <TextBlock x:Name="FilterLabel" Text="筛选"/>
+            <StackPanel Spacing="5">
+                <HyperlinkButton x:Name="BackButton" Content="← 返回更新和下载" Click="BackClicked" Visibility="Collapsed" Padding="0"/>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="PageTitle" Text="更新和下载" Style="{StaticResource ListPageTitle}"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" x:Name="Tools">
+                        <Button x:Name="CheckButton" Content="检查更新" Click="CheckClicked"/>
                     </StackPanel>
-                    <Button.Flyout>
-                        <Flyout>
-                            <StackPanel Spacing="8" MinWidth="190">
-                                <ComboBox x:Name="FileFilter" Header="文件类型" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
-                                    <x:String>全部文件</x:String><x:String>Mod</x:String><x:String>配置</x:String><x:String>脚本</x:String><x:String>资源</x:String>
-                                </ComboBox>
-                                <ComboBox x:Name="ActionFilter" Header="操作" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
-                                    <x:String>全部操作</x:String><x:String>新增</x:String><x:String>禁用</x:String><x:String>更新</x:String><x:String>移至历史</x:String><x:String>恢复</x:String>
-                                </ComboBox>
-                                <ComboBox x:Name="StateFilter" Header="状态" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
-                                    <x:String>全部状态</x:String><x:String>已选</x:String><x:String>未选</x:String><x:String>需要确认</x:String>
-                                    <x:String>玩家自装</x:String><x:String>已忽略</x:String><x:String>可能关联</x:String>
-                                </ComboBox>
-                                <Button Content="清除筛选和搜索" Click="ClearFilters" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Flyout>
-                    </Button.Flyout>
-                </Button>
-                <Button Grid.Column="2" x:Name="ChooseButton" Content="选择 ▾" Style="{StaticResource Quiet}">
-                    <Button.Flyout>
-                        <MenuFlyout>
-                            <MenuFlyoutItem Text="全选当前结果" Click="SelectClicked"/>
-                            <MenuFlyoutItem Text="取消选择当前结果" Click="DeselectClicked"/>
-                            <MenuFlyoutSeparator/>
-                            <MenuFlyoutItem Text="恢复全部推荐选择" Click="ResetClicked"/>
-                            <MenuFlyoutItem Text="清空全部选择" Click="ClearClicked"/>
-                        </MenuFlyout>
-                    </Button.Flyout>
-                </Button>
-                <Button Grid.Column="3" x:Name="MoreButton" Style="{StaticResource Quiet}" ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
-                    <FontIcon Glyph="&#xE712;" FontSize="18"/>
-                    <Button.Flyout>
-                        <MenuFlyout>
-                            <MenuFlyoutItem x:Name="OverviewButton" Text="版本更新说明" Click="OverviewClicked" Icon="Document"/>
-                            <MenuFlyoutItem Text="操作日志" Click="LogClicked" Icon="List"/>
-                            <MenuFlyoutSeparator/>
-                            <MenuFlyoutItem x:Name="HistoryMenu" Text="历史与恢复" Click="HistoryClicked" Icon="Clock"/>
-                            <MenuFlyoutItem x:Name="RulesMenu" Text="忽略管理…" Click="RulesClicked" Icon="BlockContact"/>
-                            <MenuFlyoutSeparator/>
-                            <MenuFlyoutItem x:Name="RepairMenu" Text="检查文件完整性…" Click="RepairClicked" Icon="Repair"/>
-                        </MenuFlyout>
-                    </Button.Flyout>
-                </Button>
-            </Grid>
-            <Grid Grid.Row="1" ColumnSpacing="14" Margin="0,6,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Spacing="1">
-                    <HyperlinkButton x:Name="BackButton" Content="← 返回更新和下载" Click="BackClicked" Visibility="Collapsed" Padding="0"/>
-                    <TextBlock x:Name="PageTitle" Text="更新和下载" TextWrapping="Wrap" FontSize="25" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="Subtitle" Text="正在检查可用更新" TextWrapping="Wrap" FontSize="14"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" x:Name="Tools" VerticalAlignment="Top" Spacing="8">
-                    <Button x:Name="CheckButton" Content="检查更新" Click="CheckClicked"/>
-                </StackPanel>
-            </Grid>
-            <StackPanel Grid.Row="2" Spacing="4">
-                <StackPanel x:Name="Chips" Orientation="Horizontal" Spacing="4" Visibility="Collapsed"/>
-                <StackPanel x:Name="Notice" Spacing="3">
+                </Grid>
+                <TextBlock x:Name="Subtitle" Text="正在检查可用更新" Style="{StaticResource ListPageSummary}" MinHeight="22"/>
+            </StackPanel>
+            <StackPanel Grid.Row="1">
+                <local:TaskFeedback x:Name="Activity"/>
+                <StackPanel x:Name="Notice" Spacing="3" Margin="0,8,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="Headline" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="Message" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2" TextTrimming="CharacterEllipsis"/>
@@ -307,23 +249,77 @@
                         <HyperlinkButton x:Name="ErrorDetails" Visibility="Collapsed" Content="查看技术详情" Padding="0" Click="ErrorClicked"/>
                     </StackPanel>
                     <ContentPresenter x:Name="ActiveTransfer" ContentTemplate="{StaticResource SummaryRow}" Visibility="Collapsed"/>
-                    <ProgressBar x:Name="Bar" Visibility="Collapsed"/>
                     <TextBlock x:Name="TransferText" Style="{StaticResource Hint}" Visibility="Collapsed"/>
                 </StackPanel>
             </StackPanel>
+            <StackPanel Grid.Row="2" Margin="0,10,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,5">
+                <Grid x:Name="FilterBar" ColumnSpacing="4" MinHeight="34">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <CheckBox x:Name="SelectResults" Margin="13,0,0,0" Content="全选" MinWidth="0" IsThreeState="True"
+                              Click="ToggleResults" AutomationProperties.Name="全选或取消当前结果"/>
+                    <Button Grid.Column="1" x:Name="ChooseButton" Style="{StaticResource ListTool}" AutomationProperties.Name="其他选择操作"
+                            ToolTipService.ToolTip="恢复推荐选择或清空全部选择">
+                        <FontIcon Glyph="&#xE70D;" FontSize="12"/>
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="恢复全部推荐选择" Click="ResetClicked"/>
+                                <MenuFlyoutItem Text="清空全部选择" Click="ClearClicked"/>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button Grid.Column="2" x:Name="FilterButton" Style="{StaticResource ListTool}" AutomationProperties.Name="筛选">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE71C;" FontSize="15"/>
+                            <TextBlock x:Name="FilterLabel" Text="筛选"/>
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout>
+                                <StackPanel Spacing="8" MinWidth="190">
+                                    <ComboBox x:Name="FileFilter" Header="文件类型" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                        <x:String>全部文件</x:String><x:String>Mod</x:String><x:String>配置</x:String><x:String>脚本</x:String><x:String>资源</x:String>
+                                    </ComboBox>
+                                    <ComboBox x:Name="ActionFilter" Header="操作" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                        <x:String>全部操作</x:String><x:String>新增</x:String><x:String>禁用</x:String><x:String>更新</x:String><x:String>移至历史</x:String><x:String>恢复</x:String>
+                                    </ComboBox>
+                                    <ComboBox x:Name="StateFilter" Header="状态" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                        <x:String>全部状态</x:String><x:String>已选</x:String><x:String>未选</x:String><x:String>需要确认</x:String>
+                                        <x:String>玩家自装</x:String><x:String>已忽略</x:String><x:String>可能关联</x:String>
+                                    </ComboBox>
+                                    <Button Content="清除筛选" Click="ClearFilters" HorizontalAlignment="Stretch"/>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button Grid.Column="3" x:Name="MoreButton" Style="{StaticResource ListTool}" ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
+                        <FontIcon Glyph="&#xE712;" FontSize="18"/>
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem x:Name="OverviewButton" Text="版本更新说明" Click="OverviewClicked" Icon="Document"/>
+                                <MenuFlyoutItem Text="操作日志" Click="LogClicked" Icon="List"/>
+                                <MenuFlyoutSeparator/>
+                                <MenuFlyoutItem x:Name="HistoryMenu" Text="历史与恢复" Click="HistoryClicked" Icon="Clock"/>
+                                <MenuFlyoutItem x:Name="RulesMenu" Text="忽略管理…" Click="RulesClicked" Icon="BlockContact"/>
+                                <MenuFlyoutSeparator/>
+                                <MenuFlyoutItem x:Name="RepairMenu" Text="检查文件完整性…" Click="RepairClicked" Icon="Repair"/>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </Grid>
+                <TextBlock x:Name="Chips" Margin="12,4,0,3" TextWrapping="Wrap" FontSize="13" Visibility="Collapsed"/>
+            </StackPanel>
             <Grid Grid.Row="3">
                 <ListView x:Name="Rows" SelectionMode="None" ItemTemplateSelector="{StaticResource Templates}"
-                          ItemContainerStyle="{StaticResource RowContainer}" Padding="0,0,0,10">
-                    <ListView.Footer>
-                        <Button x:Name="HistoryButton" Style="{StaticResource Quiet}" Margin="4,12" Click="HistoryClicked">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <FontIcon Glyph="&#xE81C;" FontSize="16"/>
-                                <TextBlock Text="历史与恢复"/>
-                            </StackPanel>
-                        </Button>
-                    </ListView.Footer>
-                </ListView>
-                <TextBlock x:Name="Empty" Style="{StaticResource Hint}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                          ItemContainerStyle="{StaticResource RowContainer}" Padding="0,0,0,10"/>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock x:Name="Empty" Style="{StaticResource Hint}" HorizontalAlignment="Center"/>
+                    <Button x:Name="ResetResults" Content="重置全部条件" Click="ResetResultsClicked" Visibility="Collapsed"
+                            HorizontalAlignment="Center" ToolTipService.ToolTip="清除搜索和全部筛选条件"/>
+                </StackPanel>
             </Grid>
             <Grid Grid.Row="4" x:Name="ActionBar" ColumnSpacing="8" RowSpacing="4" Margin="0,3,0,0">
                 <Grid.RowDefinitions>
@@ -341,7 +337,6 @@
                 </StackPanel>
                 <Button x:Name="ViewChosen" Grid.Column="1" Content="查看已选" Click="ViewChosenClicked" Style="{StaticResource Quiet}"/>
                 <Button x:Name="RetryButton" Grid.Column="2" Style="{StaticResource AccentButtonStyle}" Click="RetryClicked" Visibility="Collapsed"/>
-                <Button x:Name="CancelButton" Grid.Column="2" Content="取消" Click="CancelClicked" Visibility="Collapsed"/>
                 <Button x:Name="ApplyButton" Grid.Column="2" MinWidth="125" Content="应用全部已选" IsEnabled="False"
                         Style="{StaticResource AccentButtonStyle}" Click="ApplyClicked"/>
             </Grid>

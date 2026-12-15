@@ -131,7 +131,19 @@ public sealed partial class UpdateEngine
                 title = exact ? "已切换至历史组合" : "已部分恢复";
                 if (!exact) summary += " · 实际组合与请求的目标不同";
             }
-            else if (changes.Length == 1) summary += " · " + Path.GetFileName(op.Steps[0].Path);
+            else if (op.Steps is [var step])
+            {
+                var name = ComponentDetails.FromName(step.Path, null).Title;
+                title = (op.Result, op.Action) switch
+                {
+                    (OperationResult.Committed, "更新") => (step.Original == null ? "已新增 " :
+                        step.Replacement != null ? "已更新 " :
+                        Planner.Mod(step.Path) && !Planner.Disabled(step.Path) ? "已禁用 " : "已移至历史 ") + name,
+                    (OperationResult.Failed, _) => $"{name} {op.Action}失败",
+                    _ => $"{name} · {title}"
+                };
+                summary = (committed ? "" : status + " · ") + Path.GetFileName(step.Path);
+            }
             events.Add(new(op.Time, title, summary, changes, Target: backup, Warning: !committed)
             {
                 Files = op.Steps.Select(x => x.Path).ToArray(), Origin = State(op.FromState),

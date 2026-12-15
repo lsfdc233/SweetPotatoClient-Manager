@@ -1,3 +1,4 @@
+using SweetPotatoManager.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
@@ -150,12 +151,14 @@ public sealed partial class ClientPage
             var scroller = FindChild<ScrollViewer>(Rows);
             scroller?.ChangeView(null, position.Offset, null, true);
             Rows.UpdateLayout();
+            int restoreIndex = -1;
             if (position.Key != null)
             {
                 var index = Rows.Items.ToList().FindIndex(x => Key(x) == position.Key);
                 if (index < 0 && position.Index >= 0) index = Math.Min(position.Index, Rows.Items.Count - 1);
                 if (index >= 0)
                 {
+                    restoreIndex = index;
                     if (Rows.ContainerFromIndex(index) == null)
                     {
                         Rows.ScrollIntoView(Rows.Items[index]);
@@ -165,26 +168,31 @@ public sealed partial class ClientPage
                     var control = position.Control is CheckBox ? (Control?)FindChild<CheckBox>(container) : FindChild<Button>(container);
                     (control ?? container as Control)?.Focus(FocusState.Programmatic);
                 }
-                else Search.Focus(FocusState.Programmatic);
+                else (AppServices.MainWindow as MainWindow)?.FocusWindowSearch();
             }
             else if (position.Control is { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible } target)
                 target.Focus(FocusState.Programmatic);
             else if (position.Control != null)
-                Search.Focus(FocusState.Programmatic);
+                (AppServices.MainWindow as MainWindow)?.FocusWindowSearch();
             // Focus and virtualization both schedule a bring-into-view during layout.
             // Apply the saved offset after that layout instead of racing it.
             if (scroller == null || position.Offset <= 0) return;
+            var root = XamlRoot.Content;
             var settle = DispatcherQueue.CreateTimer();
             settle.IsRepeating = false;
             settle.Interval = TimeSpan.FromMilliseconds(220);
             var corrections = 0;
+            PointerEventHandler? inputHandler = null;
+            KeyEventHandler? keyHandler = null;
+            inputHandler = OnInput;
+            keyHandler = OnKey;
             void Finish()
             {
                 settle.Stop();
                 scroller.ViewChanged -= OnChange;
-                Rows.PointerWheelChanged -= OnInput;
-                Rows.PointerPressed -= OnInput;
-                Rows.KeyDown -= OnKey;
+                root.RemoveHandler(PointerWheelChangedEvent, inputHandler);
+                root.RemoveHandler(PointerPressedEvent, inputHandler);
+                root.RemoveHandler(KeyDownEvent, keyHandler);
             }
             void OnInput(object sender, PointerRoutedEventArgs args) => Finish();
             void OnKey(object sender, KeyRoutedEventArgs args) => Finish();
@@ -202,14 +210,23 @@ public sealed partial class ClientPage
                     ++corrections > 3)
                 {
                     Finish();
+                    // A variable-height row may have been recycled during the scroll correction.
+                    if (Rows.ItemsSource == source && IsLoaded && restoreIndex >= 0 &&
+                        position.Control is CheckBox && Rows.ContainerFromIndex(restoreIndex) is FrameworkElement row &&
+                        FindChild<CheckBox>(row) is { IsEnabled: true } checkbox)
+                    {
+                        var y = checkbox.TransformToVisual(Rows).TransformPoint(new(0, 0)).Y;
+                        if (y >= 0 && y + checkbox.ActualHeight <= Rows.ActualHeight)
+                            checkbox.Focus(FocusState.Programmatic);
+                    }
                     return;
                 }
                 scroller.ChangeView(null, offset, null, true);
                 settle.Start();
             };
-            Rows.PointerWheelChanged += OnInput;
-            Rows.PointerPressed += OnInput;
-            Rows.KeyDown += OnKey;
+            root.AddHandler(PointerWheelChangedEvent, inputHandler, true);
+            root.AddHandler(PointerPressedEvent, inputHandler, true);
+            root.AddHandler(KeyDownEvent, keyHandler, true);
             scroller.ViewChanged += OnChange;
             settle.Start();
         });
@@ -258,13 +275,12 @@ public sealed partial class ClientPage
     private void PageSizeChanged(object sender, SizeChangedEventArgs e)
     {
         var width = e.NewSize.Width;
-        var gutter = width switch { < 640 => 10, < 950 => 22, _ => 36 };
-        PageGrid.Padding = new Thickness(gutter, 10, gutter, 12);
+        PageGrid.Padding = ListLayout.Padding(width);
         Details.OpenPaneLength = Math.Min(418, width);
         Grid.SetColumnSpan(Totals, width < 560 ? 3 : 1);
-        foreach (var control in new Control[] { ViewChosen, RetryButton, CancelButton, ApplyButton })
+        foreach (var control in new Control[] { ViewChosen, RetryButton, ApplyButton })
             Grid.SetRow(control, width < 560 ? 1 : 0);
-        FilterLabel.Visibility = Visible(width >= 460);
+        FilterLabel.Visibility = Visible(width >= 380);
     }
 
     private void RowSizeChanged(object sender, SizeChangedEventArgs e)
@@ -302,19 +318,10 @@ public sealed partial class ClientPage
 
     private void ShowChips()
     {
-        Chips.Children.Clear();
-        void Chip(string title, Action clear)
-        {
-            var button = new Button { Content = title + "  ×", Padding = new Thickness(7, 3, 7, 3), FontSize = 12 };
-            button.Click += (_, _) => clear();
-            Chips.Children.Add(button);
-        }
+        var filters = new List<(string, Action)>();
         foreach (var filter in new[] { FileFilter, ActionFilter, StateFilter })
-            if (filter.SelectedIndex > 0) Chip(filter.SelectedItem.ToString()!, () => filter.SelectedIndex = 0);
-        var count = Chips.Children.Count;
-        FilterLabel.Text = count > 0 ? $"筛选 {count}" : "筛选";
-        if (count > 1 || Search.Text != "") Chip("清除全部", () => ClearFilters(this, new()));
-        Chips.Visibility = Visible(Chips.Children.Count > 0);
+            if (filter.SelectedIndex > 0) filters.Add((filter.SelectedItem.ToString()!, () => filter.SelectedIndex = 0));
+        ListLayout.Conditions(Chips, FilterLabel, filters, () => ClearFilters(this, new()));
     }
 
     private void FilterRows(Anchor? anchor = null)
@@ -339,6 +346,7 @@ public sealed partial class ClientPage
             })).ToList();
         ShowChips();
         ShowGroups(list, anchor);
+        ResetResults.Visibility = Visible(list.Count == 0 && _plan.Items.Count > 0 && _filtering);
         Empty.Text = list.Count > 0 ? "" : _plan.Items.Count == 0 ? "未发现差异" : "当前筛选下没有项目";
         Subtitle.Text = _filtering ? $"显示 {list.Count} / {_plan.Items.Count} 项" :
             _plan.Items.Count == 0 ? "没有需要处理的变更" :
@@ -358,10 +366,14 @@ public sealed partial class ClientPage
         else Summarize();
     }
 
-    private void SelectClicked(object sender, RoutedEventArgs e) =>
-        ChangeSelection(() => { foreach (var row in VisibleChoices) row.Selected = true; });
-    private void DeselectClicked(object sender, RoutedEventArgs e) =>
-        ChangeSelection(() => { foreach (var row in VisibleChoices) row.Selected = false; });
+    private void ToggleResults(object sender, RoutedEventArgs e) => ChangeSelection(() =>
+    {
+        // A mixed set always becomes all selected, independent of CheckBox's native three-state cycle.
+        var rows = VisibleChoices.ToArray();
+        var select = rows.Any(x => !x.Selected);
+        foreach (var row in rows) row.Selected = select;
+    });
+
     private void ResetClicked(object sender, RoutedEventArgs e) => ChangeSelection(() => _plan!.ResetChoices());
     private void ClearClicked(object sender, RoutedEventArgs e) =>
         ChangeSelection(() => { foreach (var row in _plan!.Items) row.Selected = false; });
@@ -391,11 +403,14 @@ public sealed partial class ClientPage
         FilterRows(position);
     }
 
-    private void ClearFilters(object sender, RoutedEventArgs e)
+    private void ClearFilters(object sender, RoutedEventArgs e) => ResetFilters(Search.Text);
+    private void ResetResultsClicked(object sender, RoutedEventArgs e) => ResetFilters("");
+
+    private void ResetFilters(string query)
     {
         _beforeSelected = null;
         _beforeSelectedView = null;
-        SetFilters(new("", 0, 0, 0));
+        SetFilters(new(query, 0, 0, 0));
         FilterRows();
     }
 
@@ -411,6 +426,5 @@ public sealed partial class ClientPage
         FilterRows();
     }
 
-    private void SearchChanged(TextBox sender, TextBoxTextChangingEventArgs e) => FiltersEdited();
     private void FilterChanged(object sender, SelectionChangedEventArgs e) => FiltersEdited();
 }

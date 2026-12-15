@@ -135,35 +135,49 @@ public sealed partial class UpdateEngine
             if (file.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) yield return file;
     }
 
-    public (int Count, long Bytes)[] BackupSizes()
+    public (int Count, long Bytes)[] BackupSizes(CancellationToken ct = default)
     {
         using var lease = _store.Lock();
         return Enumerable.Range(0, 3).Select(i =>
         {
-            var files = ConfigPaths(i == 0, i == 1, i == 2).ToArray();
-            return (files.Length, files.Sum(path => new FileInfo(_store.Resolve(path)).Length));
+            var count = 0;
+            long bytes = 0;
+            foreach (var path in ConfigPaths(i == 0, i == 1, i == 2))
+            {
+                ct.ThrowIfCancellationRequested();
+                bytes += new FileInfo(_store.Resolve(path)).Length;
+                count++;
+            }
+            return (count, bytes);
         }).ToArray();
     }
 
-    public int Backup(bool options, bool configs, bool shaders, Action<Transfer> report, CancellationToken ct)
+    public int Backup(bool options, bool configs, bool shaders, Action<Transfer> report, CancellationToken ct) =>
+        CreateBackup(options, configs, shaders, report, ct).Count;
+
+    public (string Path, int Count) CreateBackup(bool options, bool configs, bool shaders, Action<Transfer> report, CancellationToken ct)
     {
         using var lease = _store.Lock();
         _store.Recover();
         var state = _store.Current();
         var paths = ConfigPaths(options, configs, shaders).ToHashSet(Paths);
         var files = new Dictionary<string, Artifact?>(Paths);
+        report(new("备份配置", 0, paths.Count));
         foreach (var path in paths)
         {
             ct.ThrowIfCancellationRequested();
             if (_store.Read(path) is not { } file) continue;
             _store.Preserve(path, file);
             files.Add(path, file);
-            if (files.Count % 20 == 0) report(new("备份配置", files.Count, paths.Count, path));
+            if (files.Count == 1 || files.Count % 10 == 0 || files.Count == paths.Count)
+                report(new("备份配置", files.Count, paths.Count, path));
         }
         if (files.Count == 0) throw new IOException("选定范围内没有可备份的配置文件");
-        _store.Record(new("配置备份", DateTimeOffset.Now, false, state.Applied, files,
+        ct.ThrowIfCancellationRequested();
+        report(new("保存备份", files.Count, files.Count));
+        var saved = _store.Record(new("配置备份", DateTimeOffset.Now, false, state.Applied, files,
             state.Files.Where(x => files.ContainsKey(x.Key)).ToDictionary(Paths)));
-        return files.Count;
+        return (saved, files.Count);
     }
 
     public UpdatePlan PreviewHistory(HistoryEntry entry, Action<Transfer> report, CancellationToken ct)

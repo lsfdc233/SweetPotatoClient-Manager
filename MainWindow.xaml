@@ -9,7 +9,24 @@
     Title="SweetPotatoClient Manager">
 
     <Grid x:Name="RootGrid" Background="Transparent">
-        <NavigationView
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="FocusSearch"/>
+        </Grid.KeyboardAccelerators>
+        <Grid x:Name="Caption" Height="48" Background="Transparent">
+            <StackPanel x:Name="Brand" Orientation="Horizontal" Spacing="10" Margin="16,0,0,0"
+                        VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False">
+                <Image Source="ms-appx:///icon.ico" Width="22" Height="22"/>
+                <TextBlock x:Name="BrandName" Text="神秘红薯管理器" FontSize="14" VerticalAlignment="Center"/>
+            </StackPanel>
+            <AutoSuggestBox x:Name="WindowSearch" Width="460" VerticalAlignment="Center" HorizontalAlignment="Center"
+                            QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索管理器功能"
+                            TextChanged="SearchEdited" QuerySubmitted="SearchSubmitted" PreviewKeyDown="SearchKeyDown"/>
+        </Grid>
+        <NavigationView Grid.Row="1" IsTitleBarAutoPaddingEnabled="False"
             x:Name="NavView"
             PaneDisplayMode="Left"
             IsBackButtonVisible="Collapsed"
@@ -18,20 +35,6 @@
             OpenPaneLength="250"
             CompactPaneLength="52"
             SelectionChanged="NavSelectionChanged">
-            <NavigationView.PaneHeader>
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,10,0,6">
-                    <Border Width="38" Height="38" CornerRadius="12"
-                            Background="{ThemeResource AccentFillColorSecondaryBrush}">
-                        <Image Source="ms-appx:///icon.ico" Stretch="UniformToFill"/>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="SweetPotatoClient" FontWeight="SemiBold" FontSize="14"/>
-                        <TextBlock Text="Manager · WinUI" FontSize="11"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                    </StackPanel>
-                </StackPanel>
-            </NavigationView.PaneHeader>
-
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="首页" Tag="home">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;"/></NavigationViewItem.Icon>
