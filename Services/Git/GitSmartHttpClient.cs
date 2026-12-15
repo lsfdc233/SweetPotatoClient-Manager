@@ -36,6 +36,7 @@ public sealed class GitSmartHttpClient
         _gitBaseUrl = gitBaseUrl.TrimEnd('/');
     }
 
+    public bool SupportsFilter { get; private set; }
     public bool IsProtocolV2 { get; private set; }
     public HashSet<string> Capabilities { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -83,6 +84,8 @@ public sealed class GitSmartHttpClient
             if (cap.Kind != PktLineKind.Data) continue;
             var text = cap.Text.TrimEnd('\n', '\r');
             if (string.IsNullOrWhiteSpace(text)) continue;
+            if (text.StartsWith("fetch=", StringComparison.Ordinal))
+                SupportsFilter = text[6..].Split(' ').Contains("filter");
             Capabilities.Add(text.Split('=', 2)[0]);
         }
     }

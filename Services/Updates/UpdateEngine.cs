@@ -1,0 +1,186 @@
+using System.Diagnostics;
+
+namespace SweetPotatoManager.Services.Updates;
+
+public sealed partial class UpdateEngine(string root, IUpdateSource source)
+{
+    private readonly UpdateStore _store = new(root);
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+
+    public async Task<UpdatePlan> CheckAsync(bool repair, Action<Transfer> report, CancellationToken ct)
+    {
+        using var lease = _store.Lock();
+        _store.Recover();
+        var state = _store.Current();
+        report(new("获取发布清单", 0, 0));
+        var target = await source.LatestAsync(ct);
+        if (!UpdateStore.IsOid(target)) throw new IOException("上游提交编号无效");
+        var remote = await source.TreeAsync(target, ct);
+        if (remote.Count == 0 || (!remote.Keys.Any(Planner.Mod) && state.Files.Keys.Any(Planner.Mod)))
+            throw new InvalidDataException("上游清单缺少 Mod，已停止检查");
+        if (state.Files.Count == 0 && UpdateStore.IsOid(state.Applied))
+        {
+            // Old installs may have only version.txt. Do not persist a guessed baseline during preview.
+            var old = state.Applied == target ? remote : await source.TreeAsync(state.Applied, ct);
+            state.Files = new(old, Paths);
+        }
+        var mods = ScanMods(state, report, ct);
+        Artifact? Read(string path)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Planner.Mod(path) ? mods.GetValueOrDefault(path) : _store.Read(path);
+        }
+        report(new("比对本地与上游", 0, 0));
+        var plan = Planner.Build(_store.Root, state, target, remote, mods, Read,
+            repair ? new(Paths) : _store.Preferences(), repair);
+        plan.Note = repair ? "全量校验已完成。仅替换勾选的差异，保留个人文件。" :
+            "已扫描 Mod 及上游变更的配套文件。未声明的依赖需自行确认。";
+        return plan;
+    }
+
+    private Dictionary<string, Artifact> ScanMods(Installation state, Action<Transfer> report, CancellationToken ct)
+    {
+        var mods = new Dictionary<string, Artifact>(Paths);
+        var paths = _store.Enumerate("mods").Where(Planner.Mod).ToArray();
+        var i = 0;
+        foreach (var path in paths)
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = _store.Read(path) ?? throw new IOException("扫描期间文件消失 " + path);
+            var managed = state.Files.GetValueOrDefault(path) ?? state.Files.GetValueOrDefault(Planner.Alternate(path));
+            mods.Add(path, managed?.Blob == file.Blob ? managed with { Size = file.Size } : file);
+            if (++i % 10 == 0 || i == paths.Length) report(new("扫描 Mod", i, paths.Length, path));
+        }
+        _store.Inventory(new Snapshot("本地清单", DateTimeOffset.Now, true, state.Applied,
+            mods.ToDictionary(x => x.Key, x => (Artifact?)x.Value, Paths),
+            state.Files.Where(x => Planner.Mod(x.Key)).ToDictionary(Paths)));
+        return mods;
+    }
+
+    public void SaveRules(UpdatePlan plan)
+    {
+        using var lease = _store.Lock();
+        if (plan.Mode != PlanMode.Update || !Paths.Equals(plan.Root, _store.Root))
+            throw new InvalidOperationException("请重新检查更新");
+        _store.Remember(plan);
+    }
+
+    public async Task ApplyAsync(UpdatePlan plan, Action<Transfer> report, CancellationToken ct)
+    {
+        using var lease = _store.Lock();
+        _store.Recover();
+        if (!Paths.Equals(_store.Root, plan.Root) || _store.Current().Revision != plan.Baseline.Revision)
+            throw new InvalidOperationException("实例或本地状态已变更，请重新检查。");
+        if (plan.ValidateSelection() is { } issue) throw new InvalidOperationException(issue);
+        var rows = plan.Selected.ToArray();
+        var steps = new List<WriteStep>();
+        var next = new Installation
+        {
+            Applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target,
+            Files = new(plan.Baseline.Files, Paths)
+        };
+        foreach (var key in plan.Retired) next.Files.Remove(key);
+        foreach (var (key, file) in plan.Matched) next.Files[key] = file;
+        var before = new Dictionary<string, Artifact?>(Paths);
+        foreach (var row in rows)
+        {
+            if (row.Before != null)
+            {
+                before.Add(row.Before, row.Local);
+                if (!Paths.Equals(row.Before, row.After))
+                    steps.Add(new(row.Before, row.Local!.Blob, null));
+            }
+            if (row.After != null)
+            {
+                var original = Paths.Equals(row.Before, row.After) ? row.Local : null;
+                before.TryAdd(row.After, original);
+                steps.Add(new(row.After, original?.Blob, row.Desired!.Blob));
+            }
+            if (row.OldKey != null) next.Files.Remove(row.OldKey);
+            if (row.Managed != null) next.Files[row.Managed.SourcePath] = row.Managed;
+        }
+
+        void ValidateLocal()
+        {
+            foreach (var (path, file) in before)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_store.Read(path)?.Blob != file?.Blob)
+                    throw new IOException("文件状态已变更，请重新检查 " + path);
+                if (Planner.Mod(path) && !before.ContainsKey(Planner.Alternate(path)) &&
+                    File.Exists(_store.Resolve(Planner.Alternate(path))))
+                    throw new IOException("发现额外的启用或禁用副本 " + path);
+            }
+        }
+        ValidateLocal();
+        var required = before.Values.Concat(rows.Select(x => x.Desired)).OfType<Artifact>()
+            .DistinctBy(x => x.Blob).Where(x => !File.Exists(_store.ObjectPath(x.Blob))).Sum(x => x.Size ?? 0)
+            + rows.Sum(x => x.Desired?.Size ?? 0);
+        if (new DriveInfo(Path.GetPathRoot(_store.Root)!).AvailableFreeSpace < required)
+            throw new IOException("磁盘空间不足，请先清理后重试。");
+        report(new("备份原件", 0, before.Count));
+        foreach (var (path, file) in before)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file != null) _store.Preserve(path, file);
+        }
+        await StageAsync(rows, report, ct);
+        ValidateLocal();
+        ct.ThrowIfCancellationRequested();
+
+        // Cancellation ends at the commit boundary. A failed write rolls back the entire selection.
+        var managed = plan.Baseline.Files.Where(x => before.ContainsKey(x.Key) ||
+            (Planner.Mod(x.Key) && before.ContainsKey(Planner.Alternate(x.Key)))).ToDictionary(Paths);
+        _store.Record(new Snapshot("应用前备份", DateTimeOffset.Now, false, plan.Baseline.Applied, before, managed));
+        report(new("应用", 0, steps.Count));
+        _store.Commit(next, steps, (i, path) => report(new("应用", i, steps.Count, path)));
+        report(new("已完成", rows.Length, rows.Length));
+    }
+
+    private async Task StageAsync(UpdateItem[] rows, Action<Transfer> report, CancellationToken ct)
+    {
+        var jobs = rows.Where(x => x.Desired != null).Select(x => x.Desired!).DistinctBy(x => x.Blob)
+            .Where(x => !UpdateStore.Verified(_store.ObjectPath(x.Blob), x)).ToArray();
+        var total = jobs.All(x => x.Size != null) ? jobs.Sum(x => x.Size) : null;
+        long done = 0;
+        for (var i = 0; i < jobs.Length; i++)
+        {
+            var file = jobs[i];
+            var output = _store.ObjectPath(file.Blob);
+            var temp = output + ".partial";
+            for (var attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var clock = Stopwatch.StartNew();
+                long last = -200;
+                void Tick(long bytes, long? length)
+                {
+                    if (clock.ElapsedMilliseconds - last < 120 && bytes != length) return;
+                    last = clock.ElapsedMilliseconds;
+                    report(new("下载", i, jobs.Length, file.SourcePath, bytes, length,
+                        bytes / Math.Max(.1, clock.Elapsed.TotalSeconds), done + bytes, total));
+                }
+                try
+                {
+                    Tick(0, file.Size);
+                    await source.DownloadAsync(file, temp, attempt, Tick, ct);
+                    report(new("校验", i, jobs.Length, file.SourcePath));
+                    if (!UpdateStore.Verified(temp, file)) throw new InvalidDataException("文件哈希与发布清单不符");
+                    File.Move(temp, output, true);
+                    done += new FileInfo(output).Length;
+                    report(new("已暂存", i + 1, jobs.Length, file.SourcePath));
+                    break;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested &&
+                    ex is IOException or System.Net.Http.HttpRequestException or InvalidDataException or OperationCanceledException)
+                {
+                    var message = ex is OperationCanceledException ? "下载超时" : ex.Message;
+                    if (attempt >= 2) throw new IOException($"{file.SourcePath} 下载失败，可重试。{message}", ex);
+                    report(new("正在重试", i, jobs.Length, file.SourcePath));
+                    await Task.Delay(400 * (attempt + 1), ct);
+                }
+                finally { File.Delete(temp); }
+            }
+        }
+    }
+}

@@ -58,14 +58,15 @@ public sealed partial class OverviewPage : Page
         GitBranch.Text = string.IsNullOrWhiteSpace(client.LatestVersion) ? "待检查更新" : "最新 " + ShortHash(client.LatestVersion);
         BehindText.Text = string.IsNullOrWhiteSpace(client.LatestVersion)
             ? "待检查"
-            : client.Behind > 0 ? $"{client.Behind} 个" : "已最新";
+            : !string.Equals(client.LocalVersion, client.LatestVersion, StringComparison.OrdinalIgnoreCase)
+                ? "有新发布" : client.Pending > 0 ? $"待处理 {client.Pending}" : "无新提交";
         ManagerVersion.Text = AppInfo.Version;
         ClientSummary.Text = string.IsNullOrWhiteSpace(client.Path)
             ? "没有客户端"
-            : $"version.txt · {ShortHash(client.LocalVersion)}";
+            : $"上次应用 · {ShortHash(client.LocalVersion)}";
         ClientDetails.Text = string.IsNullOrWhiteSpace(client.Path)
             ? "尚未找到客户端。"
-            : $"路径：{client.Path}\n本地提交：{ShortHash(client.LocalVersion)}\n远程最新：{ShortHash(client.LatestVersion)}\nPCL：{(client.PclReadOnly ? "只读锁定" : "已解锁")}";
+            : $"路径：{client.Path}\n上次应用：{ShortHash(client.LocalVersion)}\n远程最新：{ShortHash(client.LatestVersion)}\nPCL：{(client.PclReadOnly ? "只读锁定" : "已解锁")}";
         ManagerDetails.Text = string.IsNullOrWhiteSpace(state.Manager.LatestTag)
             ? $"当前 {state.Manager.CurrentVersion}，尚未检查 Release。"
             : $"当前 {state.Manager.CurrentVersion}\n云端 {state.Manager.LatestTag}\n{state.Manager.Error}";
@@ -79,32 +80,7 @@ public sealed partial class OverviewPage : Page
         await _context.RefreshClientAsync();
     }
 
-    private async void CheckClicked(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var preview = await _context.CheckClientAsync();
-            if (preview.Behind <= 0)
-            {
-                await UiHelpers.ShowAsync(XamlRoot, "客户端更新检查", "当前已与最新提交同步，没有新提交。");
-                return;
-            }
-
-            if (await UiHelpers.ConfirmUpdateAsync(
-                    XamlRoot,
-                    "客户端更新检查",
-                    $"发现 {preview.Behind} 个新提交，是否现在更新？",
-                    preview.FormatForDisplay(),
-                    "开始更新"))
-            {
-                await _context.UpdateClientAsync(preview);
-            }
-        }
-        catch (Exception ex)
-        {
-            await UiHelpers.ShowAsync(XamlRoot, "检查失败", ex.Message);
-        }
-    }
+    private void CheckClicked(object sender, RoutedEventArgs e) => AppServices.Navigate("client");
 
     private async void CheckManagerClicked(object sender, RoutedEventArgs e)
     {

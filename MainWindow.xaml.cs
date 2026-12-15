@@ -46,21 +46,6 @@ public sealed partial class MainWindow : Window
             await ShowFirstRunSetupAsync();
         }
 
-        if (!string.IsNullOrWhiteSpace(_context.State.ClientPath) &&
-            !IsValidVersion(AppEnvironment.ReadVersion(_context.State.ClientPath)))
-        {
-            var repair = await UiHelpers.ConfirmAsync(
-                RootGrid.XamlRoot,
-                "无法获取客户端版本",
-                "version.txt 缺失或内容错误，将从上游重新拉取客户端文件。\n\n" +
-                "会先备份 options.txt，重新拉取完成后恢复；本地文件可能被上游覆盖。\n\n是否现在修复？",
-                "从上游重新拉取");
-            if (repair)
-            {
-                await _context.RecoverClientAsync();
-            }
-        }
-
         if (string.IsNullOrWhiteSpace(_context.State.ClientPath))
         {
             NavView.SelectedItem = null;
@@ -77,13 +62,7 @@ public sealed partial class MainWindow : Window
         {
             await PromptPlayerNameAsync();
         }
-    }
-
-    private static bool IsValidVersion(string version)
-    {
-        return !string.IsNullOrWhiteSpace(version) &&
-               version.Length == 40 &&
-               version.All(c => Uri.IsHexDigit(c));
+        await _context.CheckReleaseAsync();
     }
 
     private async Task ShowFirstRunSetupAsync()
@@ -260,6 +239,7 @@ public sealed partial class MainWindow : Window
         _currentTag = tag;
         var pageType = tag switch
         {
+            "client" => typeof(ClientPage),
             "launch" => typeof(LaunchPage),
             "install" => typeof(InstallPage),
             "tools" => typeof(ToolsPage),
@@ -294,7 +274,9 @@ public sealed partial class MainWindow : Window
             ? "未设置"
             : _context.State.PlayerName;
         PaneVersion.Text = AppInfo.Version;
-        if (_context.State.Busy)
+        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+            item.IsEnabled = !_context.State.Busy || _currentTag != "client" || item.Tag as string == "client";
+        if (_context.State.Busy && _currentTag != "client")
         {
             GlobalInfo.Severity = InfoBarSeverity.Informational;
             GlobalInfo.Message = $"{_context.State.Phase} · {_context.State.Progress}%";

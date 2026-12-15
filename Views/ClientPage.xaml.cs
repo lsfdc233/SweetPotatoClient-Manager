@@ -1,125 +1,321 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SweetPotatoManager.Services;
+using SweetPotatoManager.Services.Updates;
+using static SweetPotatoManager.Services.Updates.UpdateItem;
 
 namespace SweetPotatoManager.Views;
 
 public sealed partial class ClientPage : Page
 {
-    private readonly ManagerContext _context;
-    private bool _subscribed;
-    private UpdatePreview? _preview;
+    private readonly ManagerContext _context = AppServices.RequireContext();
+    private UpdateEngine? _engine;
+    private UpdatePlan? _plan;
+    private CancellationTokenSource? _cancel;
+    private bool _batch;
+    private bool _loaded;
+    private bool Busy => _cancel != null;
+    private string Root => _context.State.ClientPath;
+    private static string Short(string? hash) => string.IsNullOrEmpty(hash) ? "未知" : hash[..Math.Min(8, hash.Length)];
 
     public ClientPage()
     {
         InitializeComponent();
-        _context = AppServices.RequireContext();
-        Loaded += (_, _) => Subscribe();
-        Unloaded += (_, _) => Unsubscribe();
+        Loaded += async (_, _) =>
+        {
+            if (_loaded) return;
+            _loaded = true;
+            if (!_context.State.Client.Exists)
+            {
+                Headline.Text = "尚未选择客户端";
+                Message.Text = "请从安装页选择已有实例或安装整合包。";
+                Enable(Tools, false);
+                Enable(FilterBar, false);
+                return;
+            }
+            _engine = new(Root, new RepositoryService());
+            await Scan(false);
+        };
     }
 
-    private void Subscribe()
+    private static void Enable(Panel panel, bool enabled)
     {
-        if (_subscribed) return;
-        _subscribed = true;
-        _context.StateChanged += OnStateChanged;
-        RefreshUi();
+        foreach (var child in panel.Children.OfType<Control>()) child.IsEnabled = enabled;
     }
 
-    private void Unsubscribe()
+    private async Task Run(Func<Action<Transfer>, CancellationToken, Task> work)
     {
-        if (!_subscribed) return;
-        _subscribed = false;
-        _context.StateChanged -= OnStateChanged;
-    }
-
-    private void OnStateChanged()
-    {
-        if (DispatcherQueue.HasThreadAccess) RefreshUi();
-        else DispatcherQueue.TryEnqueue(RefreshUi);
-    }
-
-    private void RefreshUi()
-    {
-        var state = _context.State;
-        var client = state.Client;
-        PathText.Text = "客户端路径：" + (string.IsNullOrWhiteSpace(client.Path) ? "-" : client.Path);
-        LocalVersionText.Text = "本地提交：" + ShortHash(client.LocalVersion);
-        LatestVersionText.Text = "远程最新：" + ShortHash(client.LatestVersion);
-        BehindText.Text = string.IsNullOrWhiteSpace(client.LatestVersion)
-            ? "落后提交：待检查"
-            : client.Behind > 0 ? $"落后提交：{client.Behind} 个" : "落后提交：0";
-        PclText.Text = "PCL 配置：" + (client.PclReadOnly ? "只读锁定" : client.PclExists ? "已解锁" : "不存在");
-        Progress.Value = state.Progress;
-        Progress.Visibility = state.Busy || state.Progress > 0 ? Visibility.Visible : Visibility.Collapsed;
-        PhaseText.Text = state.Busy || state.Progress > 0
-            ? $"{state.Phase} · {state.Progress}%"
-            : "";
-        LogText.Text = state.Logs.Count == 0 ? "等待操作..." : string.Join(Environment.NewLine, state.Logs.TakeLast(120));
-    }
-
-    private static string ShortHash(string? hash) =>
-        string.IsNullOrWhiteSpace(hash) ? "-" : hash[..Math.Min(8, hash.Length)];
-
-    private async void RefreshClicked(object sender, RoutedEventArgs e)
-    {
-        await _context.RefreshClientAsync();
-    }
-
-    private async void CheckClicked(object sender, RoutedEventArgs e)
-    {
+        if (_engine == null || Busy || _context.State.Busy) return;
+        using var cancel = new CancellationTokenSource();
+        _cancel = cancel;
+        _context.State.Busy = true;
+        Enable(FilterBar, false);
+        Enable(Tools, false);
+        Rows.IsEnabled = Ignored.IsEnabled = false;
+        ApplyButton.IsEnabled = false;
+        CancelButton.IsEnabled = true;
+        CancelButton.Visibility = Bar.Visibility = Visibility.Visible;
+        Bar.IsIndeterminate = true;
+        var progress = new Progress<Transfer>(t =>
+        {
+            if (_cancel != cancel) return;
+            Headline.Text = t.Count > 0 ? $"{t.Phase}  ·  {t.Index} / {t.Count}" : t.Phase;
+            Bar.IsIndeterminate = t.Count == 0;
+            Bar.Value = t.Percent;
+            if (t.Phase == "应用") CancelButton.IsEnabled = false;
+            Message.Text = t.File;
+            TransferText.Visibility = t.Phase == "下载" ? Visibility.Visible : Visibility.Collapsed;
+            TransferText.Text = $"{SizeText(t.Bytes)} / {(t.Size is long n ? SizeText(n) : "大小待定")}   ·   {SizeText((long)t.Speed)}/s   ·   共收到 {SizeText(t.TotalBytes)}";
+            if (_plan != null && t.File != "")
+            {
+                var item = _plan.Items.FirstOrDefault(x => x.Desired?.SourcePath == t.File || x.Name == t.File);
+                if (item != null) item.Status = t.Phase;
+            }
+        });
         try
         {
-            _preview = await _context.CheckClientAsync();
-            if (_preview.Behind > 0)
-            {
-                await UiHelpers.ShowUpdatePreviewAsync(
-                    XamlRoot,
-                    "客户端更新预览",
-                    $"发现 {_preview.Behind} 个新提交",
-                    _preview.FormatForDisplay());
-            }
-            else
-            {
-                await UiHelpers.ShowAsync(XamlRoot, "客户端更新预览", "当前已是最新，没有新提交。");
-            }
+            await work(((IProgress<Transfer>)progress).Report, cancel.Token);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            Headline.Text = "已取消";
+            if (_plan == null) Empty.Text = "检查已取消";
+            Message.Text = "保留已校验的文件，稍后可以继续。";
         }
         catch (Exception ex)
         {
-            await UiHelpers.ShowAsync(XamlRoot, "检查失败", ex.Message);
+            Headline.Text = "操作未完成";
+            if (_plan == null) Empty.Text = "请重新检查更新，或打开历史与恢复";
+            Message.Text = ex.Message;
+            _context.AddLog(ex.ToString());
+            if (_plan != null)
+                foreach (var item in _plan.Selected.Where(x => x.Status is "下载" or "正在重试" or "校验"))
+                    item.Status = "失败";
+        }
+        finally
+        {
+            _cancel = null;
+            _context.State.Busy = false;
+            CancelButton.Visibility = Bar.Visibility = TransferText.Visibility = Visibility.Collapsed;
+            Enable(FilterBar, _plan != null);
+            Enable(Tools, true);
+            Rows.IsEnabled = Ignored.IsEnabled = _plan != null;
+            Summarize();
         }
     }
 
-    private async void UpdateClicked(object sender, RoutedEventArgs e)
+    private Task Scan(bool repair) => Run(async (report, ct) =>
     {
+        _plan = null;
+        Rows.ItemsSource = IgnoredRows.ItemsSource = null;
+        Ignored.Visibility = Visibility.Collapsed;
+        Empty.Text = "正在核对文件…";
+        Summary.Text = "";
+        HintText.Text = "";
+        Headline.Text = "读取上游清单";
+        Message.Text = Root;
+        var plan = await Task.Run(() => _engine!.CheckAsync(repair, report, ct), ct);
+        Display(plan);
+    });
+
+    private void Display(UpdatePlan plan)
+    {
+        _plan = plan;
+        Search.Text = "";
+        Filter.SelectedIndex = 0;
+        Ignored.IsExpanded = false;
+        Versions.Text = $"上次应用 {Short(plan.Baseline.Applied)}   →   {(plan.IsRelease ? "上游" : "历史")} {Short(plan.Target)}";
+        Headline.Text = plan.Mode switch
+        {
+            PlanMode.Config => "配置与文件恢复",
+            PlanMode.History => "历史恢复预览",
+            PlanMode.Repair => "全量恢复预览",
+            _ => plan.NewRelease ? "发现新发布" : "没有新提交，仍可处理本地差异"
+        };
+        Message.Text = plan.Note;
+        foreach (var item in plan.Items)
+            item.PropertyChanged += (_, args) =>
+            {
+                if (_batch || args.PropertyName != nameof(UpdateItem.Selected)) return;
+                Summarize();
+            };
+        ApplyButton.Content = plan.IsRelease ? "应用所选" : "恢复所选";
+        FilterRows();
+        _context.AddLog($"{Headline.Text} · {plan.Target} · 可选 {plan.Items.Count(x => x.Selectable)} 项");
+        if (plan.IsRelease)
+            _context.PublishClientStatus(Root, plan.Baseline.Applied, plan.Target, plan.Items.Count(x => x.Selectable));
+    }
+
+    private void FilterRows()
+    {
+        if (_plan == null) return;
+        var list = _plan.Items.Where(x => x.Ignore == "" &&
+            (x.Name.Contains(Search.Text, StringComparison.OrdinalIgnoreCase) ||
+             x.Description.Contains(Search.Text, StringComparison.OrdinalIgnoreCase)) &&
+            (Filter.SelectedIndex switch
+            {
+                1 => Planner.Mod(x.Name),
+                2 => !Planner.Mod(x.Name),
+                3 => !x.Default && x.Kind != Change.Local,
+                4 => x.Kind == Change.Local,
+                _ => true
+            })).OrderBy(x => x.Kind == Change.Local).ThenBy(x => x.Kind).ThenBy(x => x.Name).ToList();
+        Rows.ItemsSource = list;
+        Empty.Text = list.Count > 0 ? "" : _plan.Items.Count == 0 ? "未发现差异" : "当前筛选下没有项目";
+        var ignored = _plan.Items.Where(x => x.Ignore != "").ToList();
+        Ignored.Header = $"已忽略  ·  {ignored.Count}   打开详情可取消忽略";
+        Ignored.Visibility = ignored.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        IgnoredRows.ItemsSource = ignored;
+        Summarize();
+    }
+
+    private void Summarize()
+    {
+        if (_plan == null) { ApplyButton.IsEnabled = false; return; }
+        var selected = _plan.Selected.ToArray();
+        var downloads = selected.Where(x => x.NeedsBytes).Select(x => x.Desired!).DistinctBy(x => x.Blob).ToArray();
+        var known = SizeText(downloads.Sum(x => x.Size ?? 0));
+        var unknown = downloads.Count(x => x.Size == null);
+        var amount = unknown == 0 ? known : $"{known} + {unknown} 项待定";
+        var issue = _plan.ValidateSelection();
+        Summary.Text = $"已选 {selected.Length} / {_plan.Items.Count(x => x.Selectable)}   ·   所需内容 {amount}   ·   备份 {SizeText(selected.Sum(x => x.Local?.Size ?? 0))}";
+        HintText.Text = issue ?? "保留未选项。详情可记住选择，应用前请退出游戏。";
+        ApplyButton.IsEnabled = !Busy && issue == null;
+    }
+
+    private async void ApplyClicked(object sender, RoutedEventArgs e)
+    {
+        if (_plan is not { } plan || Busy || plan.ValidateSelection() != null) return;
+        if (_context.StartingGame || _context.Game is { HasExited: false })
+        {
+            await UiHelpers.ShowAsync(XamlRoot, "游戏正在运行", "请先退出游戏再应用变更。");
+            return;
+        }
+        var chosen = plan.Selected.ToList();
+        var removed = chosen.Count(x => x.After == null);
+        var conflicts = chosen.Count(x => !x.Default);
+        if (!await UiHelpers.ConfirmAsync(XamlRoot, "确认应用所选内容",
+            $"{Summary.Text}\n其中 {removed} 项将移至历史，{conflicts} 项涉及本地差异。\n包括筛选隐藏的勾选项。请确认游戏已退出。所有文件校验通过后才开始写入。",
+            "确认应用")) return;
+
+        await Run(async (report, ct) =>
+        {
+            foreach (var row in chosen) row.Status = "等待";
+            await Task.Run(() => _engine!.ApplyAsync(plan, report, ct), ct);
+            var pending = plan.Items.Count(x => !x.Selected && x.Selectable);
+            var applied = plan.Mode == PlanMode.Config ? plan.Baseline.Applied : plan.Target;
+            _context.PublishClientStatus(Root, applied, plan.IsRelease ? plan.Target : "", plan.IsRelease ? pending : 0);
+            foreach (var row in chosen)
+            {
+                row.Status = "已完成";
+                plan.Items.Remove(row);
+            }
+            Headline.Text = $"已应用 {chosen.Count} 项";
+            Message.Text = $"保留 {pending} 个未选项目。重新检查可继续处理，历史与恢复可撤回变更。";
+            _context.AddLog(Headline.Text + " · " + plan.Target);
+            NotificationService.UpdateCompleted("整合包", Headline.Text);
+            Versions.Text = "上次应用 " + Short(applied);
+            _plan = null;
+            Rows.ItemsSource = chosen;
+            Empty.Text = "";
+            Ignored.Visibility = Visibility.Collapsed;
+            Summary.Text = "已保存恢复点";
+            HintText.Text = "通过检查更新重新生成计划。";
+        });
+    }
+
+    private async void DetailsClicked(object sender, RoutedEventArgs e)
+    {
+        if (_plan == null || sender is not Button { DataContext: UpdateItem item } || Busy) return;
+        var file = item.Desired;
+        var details = $"{item.Action} · {item.Name}\n{item.Description}\n\n本地版本  {item.Local?.Version ?? item.Before ?? "无"}\n本地对象  {item.Local?.Blob ?? "无"}\n目标版本  {file?.Version ?? item.After ?? "无"}\n目标对象  {file?.Blob ?? "无"}";
+        if (file != null)
+            details += $"\n前置  {string.Join(", ", file.Requires ?? [])}\n来源  {(UpdateStore.IsOid(file.Commit) ? RepositoryService.RawUrl(file) : "本地历史")}";
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        var remember = item.Selectable && _plan.Mode == PlanMode.Update;
+        var rule = new ComboBox { Header = "记住选择", ItemsSource = new[] { "不忽略", "忽略此次发布", "持续忽略此操作" },
+            SelectedIndex = item.Ignore == "" ? 0 : item.Ignore == "*" ? 2 : 1 };
+        if (remember) panel.Children.Add(rule);
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "文件详情", CloseButtonText = "关闭",
+            PrimaryButtonText = remember ? "保存选择" : "", Content = new ScrollViewer { Content = panel, MaxHeight = 450 } };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var previous = item.Ignore;
+        item.Ignore = rule.SelectedIndex switch { 1 => _plan.Target, 2 => "*", _ => "" };
         try
         {
-            if (_preview == null || _preview.Behind == 0)
-            {
-                _preview = await _context.CheckClientAsync();
-            }
-            if (_preview.Behind <= 0)
-            {
-                await UiHelpers.ShowAsync(XamlRoot, "已是最新", "当前没有新的上游提交，不需要更新。");
-                return;
-            }
-
-            if (!await UiHelpers.ConfirmUpdateAsync(
-                    XamlRoot,
-                    "确认更新客户端",
-                    $"将更新 {_preview.Behind} 个提交，下载变更文件并写入 version.txt；options.txt 会用备份恢复，PCL 配置会重新回锁。",
-                    _preview.FormatForDisplay(),
-                    "开始更新"))
-            {
-                return;
-            }
-
-            await _context.UpdateClientAsync(_preview);
-            _preview = null;
+            _engine!.SaveRules(_plan);
+            if (item.Ignore != "") item.Selected = false;
+            FilterRows();
         }
-        catch (Exception ex)
-        {
-            await UiHelpers.ShowAsync(XamlRoot, "更新失败", ex.Message);
-        }
+        catch (Exception ex) { item.Ignore = previous; await UiHelpers.ShowAsync(XamlRoot, "保存失败", ex.Message); }
     }
+
+    private async void BackupClicked(object sender, RoutedEventArgs e)
+    {
+        var panel = new StackPanel();
+        var options = new CheckBox { Content = "游戏选项与按键  ·  options.txt", IsChecked = true };
+        var configs = new CheckBox { Content = "Mod 配置  ·  config/", IsChecked = true };
+        var shaders = new CheckBox { Content = "光影设置  ·  shaderpacks/*.txt", IsChecked = true };
+        panel.Children.Add(options);
+        panel.Children.Add(configs);
+        panel.Children.Add(shaders);
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "备份玩家配置", Content = panel,
+            PrimaryButtonText = "在本机备份", CloseButtonText = "取消" };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var selection = (options.IsChecked == true, configs.IsChecked == true, shaders.IsChecked == true);
+        await Run(async (report, ct) =>
+        {
+            var count = await Task.Run(() => _engine!.Backup(selection.Item1, selection.Item2, selection.Item3, report, ct), ct);
+            Headline.Text = $"已备份 {count} 个配置文件";
+            Message.Text = "打开历史与恢复可逐个还原。";
+        });
+    }
+
+    private async void HistoryClicked(object sender, RoutedEventArgs e)
+    {
+        await Run(async (report, ct) =>
+        {
+            var history = await Task.Run(() => _engine!.History(), ct);
+            if (history.Count == 0) { Headline.Text = "暂无历史记录"; return; }
+            var list = new ListView { ItemsSource = history, MaxHeight = 360, SelectedIndex = 0 };
+            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "历史与恢复", Content = list,
+                PrimaryButtonText = "预览恢复", CloseButtonText = "取消" };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || list.SelectedItem is not HistoryEntry item) return;
+            var plan = await Task.Run(() => _engine!.PreviewHistory(item, report, ct), ct);
+            Display(plan);
+        });
+    }
+
+    private void SelectClicked(object sender, RoutedEventArgs e)
+    {
+        if (Rows.ItemsSource is not IEnumerable<UpdateItem> items) return;
+        _batch = true;
+        foreach (var row in items.Where(x => x.Default)) row.Selected = true;
+        _batch = false;
+        Summarize();
+    }
+
+    private void ClearClicked(object sender, RoutedEventArgs e)
+    {
+        if (_plan == null) return;
+        _batch = true;
+        foreach (var row in _plan.Items) row.Selected = false;
+        _batch = false;
+        Summarize();
+    }
+
+    private async void RepairClicked(object sender, RoutedEventArgs e)
+    {
+        if (await UiHelpers.ConfirmAsync(XamlRoot, "全量校验与恢复",
+            "将校验全部受管文件，可能耗时较长。随后可选择恢复项目。不会自动覆盖配置、存档或个人 Mod。", "开始校验"))
+            await Scan(true);
+    }
+
+    private async void LogClicked(object sender, RoutedEventArgs e) =>
+        await UiHelpers.ShowAsync(XamlRoot, "运行日志", string.Join("\n", _context.State.Logs.TakeLast(30)));
+    private async void CheckClicked(object sender, RoutedEventArgs e) => await Scan(false);
+    private void CancelClicked(object sender, RoutedEventArgs e) => _cancel?.Cancel();
+    private void SearchChanged(object sender, TextChangedEventArgs e) => FilterRows();
+    private void FilterChanged(object sender, SelectionChangedEventArgs e) => FilterRows();
 }

@@ -9,7 +9,6 @@ public sealed partial class LaunchPage : Page
 {
     private readonly ManagerContext _context;
     private MinecraftVersion? _version;
-    private Process? _game;
 
     public LaunchPage()
     {
@@ -46,7 +45,7 @@ public sealed partial class LaunchPage : Page
         VersionTypeText.Text = _version.JsonId;
         JavaText.Text = string.IsNullOrWhiteSpace(_version.JavaPath) ? "未找到 Java" : _version.JavaPath;
         GameDirText.Text = _version.Directory;
-        LaunchButton.IsEnabled = _game is not { HasExited: false };
+        LaunchButton.IsEnabled = _context.Game is not { HasExited: false };
     }
 
     private void RefreshClicked(object sender, RoutedEventArgs e) => RefreshPage();
@@ -66,7 +65,7 @@ public sealed partial class LaunchPage : Page
 
     private async void LaunchClicked(object sender, RoutedEventArgs e)
     {
-        if (_game is { HasExited: false })
+        if (_context.StartingGame || _context.Game is { HasExited: false })
         {
             LaunchInfo.Severity = InfoBarSeverity.Warning;
             LaunchInfo.Message = "SweetPotatoClient 已经在运行。";
@@ -111,13 +110,16 @@ public sealed partial class LaunchPage : Page
 
         try
         {
+            _context.StartingGame = true;
+            if (new SweetPotatoManager.Services.Updates.UpdateStore(version.Directory).HasJournal)
+                throw new IOException("上次更新中断，请先打开更新中心恢复。");
             NotificationService.Show("开始启动游戏", version.Name);
             var process = await MinecraftLauncher.LaunchAsync(
                 version,
                 player,
                 memory,
                 message => DispatcherQueue.TryEnqueue(() => AppendLog(message)));
-            _game = process;
+            _context.Game = process;
             AppendLog("Java 已启动，PID=" + process.Id);
             LaunchInfo.Message = "SweetPotatoClient 已启动。";
             LaunchInfo.Severity = InfoBarSeverity.Success;
@@ -146,6 +148,7 @@ public sealed partial class LaunchPage : Page
             LaunchProgress.Visibility = Visibility.Collapsed;
             NotificationService.UpdateFailed("游戏", ex.Message);
         }
+        finally { _context.StartingGame = false; }
     }
 
     private void AppendLog(string message)

@@ -44,10 +44,10 @@ public sealed partial class PathsPage : Page
         var client = _context.State.Client;
         ClientPathText.Text = "客户端目录：" + (string.IsNullOrWhiteSpace(client.Path) ? "未设置" : client.Path);
         ConfigFileText.Text = "配置文件：" + ConfigStore.ConfigFile;
-        VersionText.Text = "version.txt：" +
+        VersionText.Text = "上次应用：" +
                            (string.IsNullOrWhiteSpace(client.Path)
                                ? "-"
-                               : AppEnvironment.ReadVersion(client.Path));
+                               : client.LocalVersion);
         RepositoryText.Text = "仓库：" + config.Repository + " · " + config.Branch;
         PlayerText.Text = "玩家名：" + (string.IsNullOrWhiteSpace(_context.State.PlayerName)
             ? "未设置"
