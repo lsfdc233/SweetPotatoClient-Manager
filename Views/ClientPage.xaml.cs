@@ -24,9 +24,14 @@ public sealed partial class ClientPage : Page
     public ClientPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
-            if (_loaded) return;
+            if (_loaded)
+            {
+                await ResumeAsync();
+                return;
+            }
             _loaded = true;
             if (!_context.State.Client.Exists)
             {
@@ -40,7 +45,8 @@ public sealed partial class ClientPage : Page
                 return;
             }
             _engine = new(Root, new RepositoryService());
-            await Scan(false);
+            if (_incoming != null) await ResumeAsync();
+            else await Scan(false);
         };
     }
 
@@ -90,8 +96,8 @@ public sealed partial class ClientPage : Page
         _context.AddLog(_error);
         ShowMessage("操作未完成", message);
         ErrorDetails.Visibility = Visibility.Visible;
-        _retry = stale ? RecheckAsync : retry;
-        RetryButton.Content = stale ? "重新检查" : action;
+        _retry = stale && _plan != null ? RecheckAsync : retry;
+        RetryButton.Content = stale && _plan != null ? "重新检查" : action;
         if (_plan == null) { Subtitle.Text = "可重试或查看操作日志"; Empty.Text = ""; }
     }
 
@@ -213,7 +219,7 @@ public sealed partial class ClientPage : Page
         _filtering = saved != null && (Search.Text.Length > 0 || FileFilter.SelectedIndex + ActionFilter.SelectedIndex + StateFilter.SelectedIndex > 0);
         PageTitle.Text = plan.Mode switch
         {
-            PlanMode.Config or PlanMode.History => "备份与恢复 / 恢复预览",
+            PlanMode.Config or PlanMode.History => "恢复预览",
             PlanMode.Repair => "文件完整性检查",
             _ => "更新和下载"
         };

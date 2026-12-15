@@ -281,17 +281,17 @@ public sealed partial class ClientPage
                 {
                     var records = await Task.Run(() => _engine!.History(item.Name));
                     if (request != _detailRequest) return;
-                    if (records.Count == 0) body.Add(Paragraph("暂无此文件的历史记录。"));
+                    if (records.Count == 0) body.Add(Paragraph("暂无此文件的历史版本。"));
                     foreach (var entry in records)
                     {
                         body.Add(Paragraph(entry.ToString(), 13));
-                        if (_returnTo != null) continue;
-                        var preview = new Button { Content = "仅预览此文件的恢复…" };
+                        if (_returnTo != null || !entry.CanPreview) continue;
+                        var preview = new Button { Content = entry.CanEnable ? "预览重新启用" : "仅预览此文件的恢复…" };
                         preview.Click += async (_, _) =>
                         {
                             var origin = _opener;
                             Details.IsPaneOpen = false;
-                            await PreviewAsync(entry, origin);
+                            await PreviewAsync(entry with { Enable = entry.CanEnable }, origin);
                         };
                         body.Add(preview);
                     }
@@ -318,7 +318,7 @@ public sealed partial class ClientPage
         if (execution.Risk() is { Length: > 0 } risk) panel.Children.Add(Paragraph(risk));
         if (Restoring) panel.Children.Add(Paragraph(execution.Note, 13));
         if (chosen.Any(x => x.Kind == Change.Disable))
-            panel.Children.Add(Paragraph("禁用会将文件移出加载目录，原件可从「备份与恢复」还原。", 13));
+            panel.Children.Add(Paragraph("禁用会将文件移出加载目录，原件可从「历史与恢复」还原。", 13));
         foreach (var group in chosen.GroupBy(x => x.Action))
         {
             panel.Children.Add(Paragraph($"{group.Key} ({group.Count()})", 16));

@@ -39,6 +39,9 @@
                 <NavigationViewItem Content="更新和下载" Tag="client">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="历史与恢复" Tag="history">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE81C;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="启动" Tag="launch">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE768;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>

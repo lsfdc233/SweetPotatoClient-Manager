@@ -1,6 +1,6 @@
 # 技术文档
 
-> 当前分支的客户端更新、备份、恢复和发布提醒请见[更新中心](update-center.md)。下方提交比对和自动回退章节仅记录原发布版行为。
+> 当前分支的客户端更新、历史时间线、日志索引、备份、恢复和发布提醒请见[更新中心](update-center.md)。下方提交比对和自动回退章节仅记录原发布版行为。
 
 > 适用：SweetPotatoClient-Manager `v0.2.5-02500`  
 > 代码基线：`main` @ `6e416f6`（v0.2.5-02500）；文档提交后 HEAD 会前进  
@@ -14,6 +14,8 @@
 App
 └─ MainWindow (NavigationView)
    ├─ OverviewPage   首页
+   ├─ ClientPage     更新和下载、恢复预览与确认
+   ├─ HistoryPage    历史与恢复、按实例读取本地运行证据
    ├─ LaunchPage     启动
    ├─ InstallPage    安装/更新
    ├─ ToolsPage      工具

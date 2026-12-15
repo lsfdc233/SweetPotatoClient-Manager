@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SweetPotatoManager.Services;
 using SweetPotatoManager.Views;
+using SweetPotatoManager.Services.Updates;
+using Microsoft.UI.Xaml.Navigation;
 using Windows.Graphics;
 
 namespace SweetPotatoManager;
@@ -229,6 +231,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private HistoryEntry? _restore;
+    private readonly List<Page> _updatePages = [];
+
+    internal void PreviewRestore(HistoryEntry entry)
+    {
+        _restore = entry;
+        try { Navigate("client"); }
+        finally { _restore = null; }
+    }
+
     private void NavigateTag(string tag)
     {
         if (string.Equals(_currentTag, tag, StringComparison.OrdinalIgnoreCase) &&
@@ -240,6 +252,7 @@ public sealed partial class MainWindow : Window
         var pageType = tag switch
         {
             "client" => typeof(ClientPage),
+            "history" => typeof(HistoryPage),
             "launch" => typeof(LaunchPage),
             "install" => typeof(InstallPage),
             "tools" => typeof(ToolsPage),
@@ -247,9 +260,15 @@ public sealed partial class MainWindow : Window
             _ => typeof(OverviewPage),
         };
         // Keep the list wide enough for the item, state and actions at desktop scaling.
-        NavView.PaneDisplayMode = tag == "client" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
-        NavView.IsPaneOpen = tag != "client";
-        ContentFrame.Navigate(pageType);
+        var updates = tag is "client" or "history";
+        if (!updates) ResetUpdatePages();
+        NavView.PaneDisplayMode = updates ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = !updates;
+        ContentFrame.Navigate(pageType, tag == "client" ? _restore : null);
+        if (updates && ContentFrame.Content is Page current && !_updatePages.Contains(current))
+        {
+            _updatePages.Add(current);
+        }
     }
 
     public void ShowHome()
@@ -257,8 +276,15 @@ public sealed partial class MainWindow : Window
         Navigate("home");
     }
 
+    private void ResetUpdatePages()
+    {
+        foreach (var page in _updatePages) page.NavigationCacheMode = NavigationCacheMode.Disabled;
+        _updatePages.Clear();
+    }
+
     public void ShowInstall()
     {
+        ResetUpdatePages();
         NavView.SelectedItem = null;
         NavView.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
         NavView.IsPaneOpen = true;
@@ -288,9 +314,10 @@ public sealed partial class MainWindow : Window
         PaneVersion.Text = AppInfo.Version;
         CompactPlayer.DisplayName = _context.State.PlayerName;
         ToolTipService.SetToolTip(CompactPlayer, PanePlayerName.Text);
+        var updates = _currentTag is "client" or "history";
         foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
-            item.IsEnabled = !_context.State.Busy || _currentTag != "client" || item.Tag as string == "client";
-        if (_context.State.Busy && _currentTag != "client")
+            item.IsEnabled = !_context.State.Busy || !updates || item.Tag as string == _currentTag;
+        if (_context.State.Busy && !updates)
         {
             GlobalInfo.Severity = InfoBarSeverity.Informational;
             GlobalInfo.Message = $"{_context.State.Phase} · {_context.State.Progress}%";

@@ -1,37 +1,94 @@
 namespace SweetPotatoManager.Services.Updates;
 
+public enum HistoryView { All, Combinations, Versions, Configurations }
+
 public sealed record HistoryEntry(string Path, string Title, int Missing, int Remote, string? OnlyPath = null)
 {
-    public override string ToString() => Title + (Missing > 0 ? $" · 缺少 {Missing} 个原件" :
-        Remote > 0 ? $" · {Remote} 项可能需要下载" : " · 可本地恢复");
+    public bool Current { get; init; }
+    public bool Checked { get; init; }
+    public bool CanEnable => Current && OnlyPath != null && Planner.Disabled(OnlyPath);
+    public bool Enable { get; init; }
+    public bool CanPreview => (!Current || CanEnable) && (OnlyPath == null || Missing == 0);
+    internal int AvailabilityRank => Current ? 3 : Missing > 0 ? 0 : Remote > 0 ? 1 : 2;
+    public DateTimeOffset Time { get; init; }
+    public Artifact? File { get; init; }
+    public bool Complete { get; init; }
+    public string Name { get; init; } = "";
+    public int Count { get; init; }
+    public string? StateKey { get; init; }
+    public string Availability => !Checked ? "预览时核对原件" :
+        Current ? Complete ? "当前组合" : CanEnable ? "当前已禁用" : "当前版本" : Missing > 0 ? $"缺少 {Missing} 个原件" :
+        Remote > 0 ? $"{Remote} 项需下载" : "可离线恢复";
+    public override string ToString() => Title + " · " + Availability;
+}
+
+internal sealed record StoredPoint(string Path, Snapshot Data)
+{
+    public string? Key { get; } = Data.IncludesMods ? UpdateStore.StateKey(Data) : null;
+    public HistoryEntry Reference => new(Path,
+        $"{Data.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · {Data.Name} · {Data.Files.Count} 项", 0, 0)
+        { Time = Data.Time, StateKey = Key, Complete = Data.IncludesMods, Name = Data.Name, Count = Data.Files.Count };
 }
 
 public sealed partial class UpdateEngine
 {
-    public IReadOnlyList<HistoryEntry> History(string? onlyPath = null)
+    private List<StoredPoint> Points() => _store.Snapshots().Select(path =>
+        new StoredPoint(path, UpdateStore.Load<Snapshot>(path))).OrderByDescending(x => x.Data.Time).ToList();
+
+    public IReadOnlyList<HistoryEntry> History(string? onlyPath = null, HistoryView view = HistoryView.All, CancellationToken ct = default)
     {
         using var lease = _store.Lock();
-        _store.Recover();
-        var list = new List<HistoryEntry>();
-        foreach (var file in _store.Snapshots())
+        var points = Points();
+        var library = view == HistoryView.Versions;
+        var single = library || onlyPath != null;
+        var modCount = single || view == HistoryView.Configurations ? -1 : _store.Enumerate("mods").Count(Planner.Mod);
+        // Hash a given original once per view, never reuse an availability verdict across refreshes.
+        var verified = new Dictionary<(string, string, string?), bool>();
+        bool Matches(string full, Artifact file)
         {
-            var snapshot = UpdateStore.Load<Snapshot>(file);
-            if (onlyPath != null && !snapshot.Files.Keys.Contains(onlyPath, Paths)) continue;
+            var key = (full, file.Blob, file.Sha256);
+            if (!verified.TryGetValue(key, out var ok))
+                verified[key] = ok = UpdateStore.Verified(full, file);
+            return ok;
+        }
+        var seen = new HashSet<string>();
+        var versions = new Dictionary<string, HistoryEntry>();
+        var list = new List<HistoryEntry>();
+        foreach (var point in points)
+        {
+            var snapshot = point.Data;
+            if (view == HistoryView.Configurations && snapshot.Name != "配置备份" ||
+                view == HistoryView.Combinations && !snapshot.IncludesMods) continue;
+            var unchanged = snapshot.IncludesMods && snapshot.Files.Count == modCount;
+            if (onlyPath == null && !library && point.Key != null && !seen.Add(point.Key)) continue;
             int missing = 0, remote = 0;
             foreach (var (path, item) in snapshot.Files)
             {
-                if (onlyPath != null && !Paths.Equals(onlyPath, path)) continue;
-                if (item == null || File.Exists(_store.ObjectPath(item.Blob)) || File.Exists(_store.Resolve(path))) continue;
-                if (UpdateStore.IsOid(item.Commit)) remote++;
-                else missing++;
+                ct.ThrowIfCancellationRequested();
+                if (onlyPath != null && !Paths.Equals(onlyPath, path) || library && !Planner.Mod(path)) continue;
+                if (item == null) continue; // Absence belongs to an undo operation, never a file version.
+                var current = Matches(_store.Resolve(path), item);
+                unchanged &= current;
+                var offline = current || Matches(_store.ObjectPath(item.Blob), item) ||
+                    Planner.Mod(path) && Matches(_store.Resolve(Planner.Alternate(path)), item);
+                var download = !offline && UpdateStore.IsOid(item.Commit);
+                if (single)
+                {
+                    // Prefer an installed copy, then a verified original, then a pinned download.
+                    var rank = current ? 3 : offline ? 2 : download ? 1 : 0;
+                    if (versions.TryGetValue(item.Blob, out var prior) && prior.AvailabilityRank >= rank) continue;
+                    var info = ComponentDetails.FromName(path, item);
+                    var label = $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · {snapshot.Name} · {info.Version} · {item.Blob[..8]}";
+                    versions[item.Blob] = new(point.Path, label, offline || download ? 0 : 1, download ? 1 : 0, path)
+                        { Checked = true, Current = current, File = item, Time = snapshot.Time, Name = snapshot.Name };
+                }
+                else if (download) remote++;
+                else if (!offline) missing++;
             }
-            var label = onlyPath == null ? $"{snapshot.Files.Count} 项" :
-                snapshot.Files.First(x => Paths.Equals(x.Key, onlyPath)).Value is { } saved
-                    ? $"{ComponentDetails.FromName(onlyPath, saved).Version} · {saved.Blob[..8]}" : "未安装";
-            list.Add(new(file, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · {snapshot.Name} · {label}",
-                missing, remote, onlyPath));
+            if (onlyPath == null && !library)
+                list.Add(point.Reference with { Checked = true, Current = unchanged, Missing = missing, Remote = remote });
         }
-        return list;
+        return single ? versions.Values.OrderByDescending(x => x.Time).ToList() : list;
     }
 
     private IEnumerable<string> ConfigPaths(bool options, bool configs, bool shaders)
@@ -77,6 +134,9 @@ public sealed partial class UpdateEngine
     {
         using var lease = _store.Lock();
         _store.Recover();
+        if (!Paths.Equals(Path.GetFullPath(entry.Path), _store.Resolve(
+                ".sweetpotato/updates/history/" + Path.GetFileName(entry.Path), true)))
+            throw new InvalidOperationException("恢复点不属于当前实例，请重新选择");
         var snapshot = UpdateStore.Load<Snapshot>(entry.Path);
         var state = _store.Current();
         var files = snapshot.Files.Where(x => entry.OnlyPath == null || Paths.Equals(entry.OnlyPath, x.Key)).ToDictionary(Paths);
@@ -87,6 +147,15 @@ public sealed partial class UpdateEngine
         if (snapshot.IncludesMods && entry.OnlyPath == null)
             foreach (var path in inventory.Keys) files.TryAdd(path, null);
 
+        if (entry.Enable)
+        {
+            if (!entry.CanEnable || entry.OnlyPath is not { } disabled ||
+                (inventory.GetValueOrDefault(disabled)?.Blob != entry.File?.Blob &&
+                 inventory.GetValueOrDefault(Planner.EnabledPath(disabled))?.Blob != entry.File?.Blob) ||
+                (inventory.ContainsKey(disabled) && inventory.ContainsKey(Planner.EnabledPath(disabled))))
+                throw new IOException("文件已变更或启用位置已被占用，请重新检查");
+            files = new(Paths) { [Planner.EnabledPath(disabled)] = files[disabled] };
+        }
         plan.Inventory = inventory;
         var available = inventory.ToLookup(x => x.Value.Blob, x => x.Key);
         var paired = new HashSet<string>(Paths);
@@ -131,7 +200,7 @@ public sealed partial class UpdateEngine
                     desired == null ? "移入历史以恢复原状" : "将先备份当前版本"
             });
         }
-        plan.Note = entry.Title + (entry.OnlyPath == null ? "" : " · 仅此文件 " + entry.OnlyPath);
+        plan.Note = (entry.Enable ? "重新启用 · " : "") + entry.Title + (entry.OnlyPath == null ? "" : " · 仅此文件 " + entry.OnlyPath);
         ComponentDetails.Load(plan, _store, ct);
         return plan;
     }

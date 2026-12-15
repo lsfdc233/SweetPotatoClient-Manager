@@ -8,7 +8,10 @@ namespace SweetPotatoManager.Services.Updates;
 public sealed record Snapshot(string Name, DateTimeOffset Time, bool IncludesMods, string Applied,
     Dictionary<string, Artifact?> Files, Dictionary<string, Artifact> Managed);
 public sealed record WriteStep(string Path, string? Original, string? Replacement);
-public sealed record Journal(string Revision, List<WriteStep> Steps);
+public sealed record Journal(string Revision, List<WriteStep> Steps, Snapshot? Before = null, string Action = "");
+public enum OperationResult { Committed, RolledBack, Pending, Failed }
+public sealed record Operation(DateTimeOffset Time, string Action, OperationResult Result, List<WriteStep> Steps,
+    string? Backup = null);
 
 public sealed class UpdateStore
 {
@@ -90,7 +93,7 @@ public sealed class UpdateStore
     public static T Load<T>(string path) => JsonSerializer.Deserialize<T>(File.ReadAllBytes(path))
         ?? throw new InvalidDataException("无法读取 " + Path.GetFileName(path));
 
-    private static void Save<T>(string file, T value)
+    internal static void Save<T>(string file, T value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + "." + Guid.NewGuid().ToString("N");
@@ -162,17 +165,62 @@ public sealed class UpdateStore
         return path;
     }
 
-    public void Inventory(Snapshot snapshot)
+    // Unchanged blobs may acquire another download commit after a partial update. Retain the
+    // applied release, managed baseline, source eligibility and activation paths in the identity.
+    // Each stored snapshot still provides its exact pinned URLs for restoring those bytes.
+    internal static string StateKey(Snapshot state)
     {
-        var file = Path.Combine(_data, "inventory.json");
-        if (File.Exists(file))
+        static object? Identity(string path, Artifact? file) =>
+            new { Path = path.ToUpperInvariant(), file?.Blob, file?.SourcePath, Pinned = IsOid(file?.Commit ?? ""),
+                file?.Sha256, file?.Id };
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            var before = Load<Snapshot>(file);
-            if (snapshot.Files.Count == before.Files.Count &&
-                snapshot.Files.All(x => before.Files.GetValueOrDefault(x.Key)?.Blob == x.Value?.Blob)) return;
+            state.Applied,
+            Files = state.Files.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x => Identity(x.Key, x.Value)),
+            Managed = state.Managed.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x => Identity(x.Key, x.Value))
+        });
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
+
+    public string Inventory(Snapshot snapshot)
+    {
+        var key = StateKey(snapshot);
+        var path = Path.Combine(History, key + ".json");
+        if (!File.Exists(path))
+        {
+            // Reuse an existing legacy inventory without rewriting its history or undo files.
+            foreach (var old in Snapshots().Where(f => Path.GetFileName(f).Contains('-')))
+            {
+                try
+                {
+                    var prior = Load<Snapshot>(old);
+                    if (prior.IncludesMods && StateKey(prior) == key) return key;
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
+                {
+                    // A broken old backup must not prevent creation of a fresh recovery point.
+                    AppEnvironment.Log($"无法核对旧清单 {Path.GetFileName(old)} · {ex.Message}");
+                }
+            }
+            Save(path, snapshot);
         }
-        Record(snapshot);
-        Save(file, snapshot);
+        return key;
+    }
+
+    public IEnumerable<Operation> Operations()
+    {
+        var folder = Resolve(".sweetpotato/updates/operations", true);
+        if (Directory.Exists(folder))
+            foreach (var file in Directory.EnumerateFiles(folder, "*.json"))
+                yield return Load<Operation>(file);
+        if (HasJournal && Load<Journal>(Pending) is { Before: { } before } journal)
+            yield return new(before.Time, journal.Action, OperationResult.Pending, journal.Steps);
+    }
+
+    internal void RecordFailure(string action, List<WriteStep> steps)
+    {
+        var file = Resolve($".sweetpotato/updates/operations/{Guid.NewGuid():N}.json", true);
+        Save(file, new Operation(DateTimeOffset.Now, action, OperationResult.Failed, steps));
     }
 
     public void Preserve(string path, Artifact file)
@@ -210,7 +258,8 @@ public sealed class UpdateStore
     {
         if (!File.Exists(Pending)) return;
         var journal = Load<Journal>(Pending);
-        if (Current().Revision != journal.Revision)
+        var committed = Current().Revision == journal.Revision;
+        if (!committed)
         {
             var unresolved = new List<string>();
             foreach (var step in journal.Steps.AsEnumerable().Reverse())
@@ -230,13 +279,34 @@ public sealed class UpdateStore
             if (unresolved.Count > 0)
                 throw new IOException("以下文件未能撤回，已保留原件和事务记录。 " + string.Join("、", unresolved));
         }
-        File.Delete(Pending);
+        Finish(journal, committed);
     }
 
-    public void Commit(Installation next, List<WriteStep> steps, Action<int, string> report)
+    // Replay publication idempotently after a crash. The pre-image lives in pending.json
+    // until installed.json confirms that the writes were committed.
+    private string Finish(Journal journal, bool committed)
+    {
+        var backup = "";
+        if (journal.Before is { } snapshot)
+        {
+            var id = Guid.ParseExact(journal.Revision, "N");
+            var name = $"{snapshot.Time.UtcTicks}-{id:N}.json";
+            backup = Resolve(".sweetpotato/updates/history/" + name, true);
+            if (committed) Save(backup, snapshot);
+            var path = Resolve($".sweetpotato/updates/operations/{id:N}.json", true);
+            Save(path, new Operation(DateTimeOffset.Now, journal.Action,
+                committed ? OperationResult.Committed : OperationResult.RolledBack, journal.Steps, committed ? name : null));
+        }
+        File.Delete(Pending);
+        return backup;
+    }
+
+    public string Commit(Installation next, List<WriteStep> steps, Action<int, string> report,
+        Snapshot? before = null, string action = "")
     {
         next.Revision = Guid.NewGuid().ToString("N");
-        Save(Pending, new Journal(next.Revision, steps));
+        var journal = new Journal(next.Revision, steps, before, action);
+        Save(Pending, journal);
         try
         {
             var index = 0;
@@ -254,7 +324,12 @@ public sealed class UpdateStore
             Recover();
             throw new IOException("写入失败，本次变更已撤回。 " + ex.Message, ex);
         }
-        try { File.Delete(Pending); }
-        catch (IOException) { /* The revision marker makes cleanup safe on the next check. */ }
+        try { return Finish(journal, true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Files are already committed. Never tell the player to execute the plan again.
+            AppEnvironment.Log("变更已应用，下一次检查时将补全历史记录 " + ex.Message);
+            return before == null ? "" : Path.Combine(History, $"{before.Time.UtcTicks}-{next.Revision}.json");
+        }
     }
 }

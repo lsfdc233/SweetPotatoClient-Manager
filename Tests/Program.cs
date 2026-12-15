@@ -7,6 +7,14 @@ var folder = Directory.CreateTempSubdirectory("sp-test-");
 var root = folder.FullName;
 try
 {
+    if (args is ["--runs", var instance])
+    {
+        var runs = RunHistory.Scan(new UpdateStore(instance), default, cache: false);
+        Console.WriteLine($"{runs.Runs.Count} runs · {runs.Parsed} sources · {runs.Skipped.Count} skipped");
+        foreach (var run in runs.Runs)
+            Console.WriteLine($"{run.Start.LocalDateTime:MM-dd HH:mm:ss} — {run.End.LocalDateTime:HH:mm:ss} {run.Label} {run.Summary} ({run.Sources.Length})");
+        return;
+    }
     if (args.Contains("--live"))
     {
         var live = new RepositoryService();
@@ -44,6 +52,7 @@ try
         }
         return;
     }
+    HistoryTests.Run(Path.Combine(root,"history-tests"), Check);
     string a = new('a', 40), b = new('b', 40);
     var remote = new Fake(b);
     var store = new UpdateStore(root);
@@ -141,6 +150,9 @@ try
     p = await Scan();
     try { await Apply(p); throw new Exception("expected failure"); } catch (IOException) { }
     Check(!File.Exists(store.Resolve("mods/fail.jar")) && File.ReadAllText(store.Resolve("mods/a.jar")) == "v1", "hash failure before apply");
+    Check(store.Operations().Any(x => x.Result == OperationResult.Failed && x.Backup == null),
+        "stage failure has no recovery point");
+    var beforeFailure = store.Snapshots().Count();
     remote.Bad = false;
     try
     {
@@ -149,6 +161,9 @@ try
     }
     catch (IOException) { }
     Check(!File.Exists(store.Resolve("mods/fail.jar")) && File.ReadAllText(store.Resolve("mods/a.jar")) == "v1", "rollback after first write");
+    Check(store.Snapshots().Count() == beforeFailure &&
+        store.Operations().Any(x => x.Result == OperationResult.RolledBack && x.Backup == null),
+        "rolled back write cannot create a successful restore point");
     var count = remote.Requests.Count;
     await Apply(p);
     Check(remote.Requests.Count == count, "verified cache reused");

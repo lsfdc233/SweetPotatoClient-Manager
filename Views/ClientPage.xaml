@@ -207,7 +207,7 @@
                 <Grid Grid.Row="1" ColumnSpacing="3"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.45*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <ToggleButton Grid.Column="0" x:Name="Tab0" Content="概览" Tag="0" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
                     <ToggleButton Grid.Column="1" x:Name="Tab1" Content="版本说明" Tag="1" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
-                    <ToggleButton Grid.Column="2" x:Name="Tab2" Content="历史" Tag="2" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
+                    <ToggleButton Grid.Column="2" x:Name="Tab2" Content="历史版本" Tag="2" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
                     <ToggleButton Grid.Column="3" x:Name="Tab3" Content="文件" Tag="3" Click="TabClicked" HorizontalAlignment="Stretch" Padding="2,5"/>
                 </Grid>
                 <ScrollViewer Grid.Row="2" x:Name="DetailScroll">
@@ -272,8 +272,7 @@
                             <MenuFlyoutItem x:Name="OverviewButton" Text="版本更新说明" Click="OverviewClicked" Icon="Document"/>
                             <MenuFlyoutItem Text="操作日志" Click="LogClicked" Icon="List"/>
                             <MenuFlyoutSeparator/>
-                            <MenuFlyoutItem Text="备份游戏配置…" Click="BackupClicked" Icon="Save"/>
-                            <MenuFlyoutItem x:Name="HistoryMenu" Text="备份与恢复…" Click="HistoryClicked" Icon="Clock"/>
+                            <MenuFlyoutItem x:Name="HistoryMenu" Text="历史与恢复" Click="HistoryClicked" Icon="Clock"/>
                             <MenuFlyoutItem x:Name="RulesMenu" Text="忽略管理…" Click="RulesClicked" Icon="BlockContact"/>
                             <MenuFlyoutSeparator/>
                             <MenuFlyoutItem x:Name="RepairMenu" Text="检查文件完整性…" Click="RepairClicked" Icon="Repair"/>
@@ -319,7 +318,7 @@
                         <Button x:Name="HistoryButton" Style="{StaticResource Quiet}" Margin="4,12" Click="HistoryClicked">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <FontIcon Glyph="&#xE81C;" FontSize="16"/>
-                                <TextBlock Text="备份与恢复"/>
+                                <TextBlock Text="历史与恢复"/>
                             </StackPanel>
                         </Button>
                     </ListView.Footer>

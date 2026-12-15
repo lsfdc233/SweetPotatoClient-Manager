@@ -79,7 +79,7 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         return plan;
     }
 
-    private Dictionary<string, Artifact> ScanMods(Installation state, Action<Transfer> report, CancellationToken ct)
+    private Dictionary<string, Artifact> ScanMods(Installation state, Action<Transfer> report, CancellationToken ct, bool record = true)
     {
         var mods = new Dictionary<string, Artifact>(Paths);
         var paths = _store.Enumerate("mods").Where(Planner.Mod).ToArray();
@@ -92,11 +92,14 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
             mods.Add(path, managed?.Blob == file.Blob ? managed with { Size = file.Size } : file);
             if (++i % 10 == 0 || i == paths.Length) report(new("扫描 Mod", i, paths.Length, path));
         }
-        _store.Inventory(new Snapshot("本地清单", DateTimeOffset.Now, true, state.Applied,
-            mods.ToDictionary(x => x.Key, x => (Artifact?)x.Value, Paths),
-            state.Files.Where(x => Planner.Mod(x.Key)).ToDictionary(Paths)));
+        if (record) _store.Inventory(ModSnapshot(state, mods));
         return mods;
     }
+
+    private static Snapshot ModSnapshot(Installation state, Dictionary<string, Artifact> mods) =>
+        new("本地清单", DateTimeOffset.Now, true, state.Applied,
+            mods.ToDictionary(x => x.Key, x => (Artifact?)x.Value, Paths),
+            state.Files.Where(x => Planner.Mod(x.Key)).ToDictionary(Paths));
 
     public void SaveRules(UpdatePlan plan)
     {
@@ -188,7 +191,16 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
             ct.ThrowIfCancellationRequested();
             if (file != null) _store.Preserve(path, file);
         }
-        await StageAsync(rows, report, ct);
+        var action = plan.Mode switch
+        {
+            PlanMode.Update => "更新", PlanMode.Repair => "完整性修复", PlanMode.Config => "配置恢复", _ => "回退"
+        };
+        try { await StageAsync(rows, report, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            _store.RecordFailure(action, steps);
+            throw;
+        }
         ValidateLocal();
         ct.ThrowIfCancellationRequested();
 
@@ -196,9 +208,8 @@ public sealed partial class UpdateEngine(string root, IUpdateSource source)
         var managed = plan.Baseline.Files.Where(x => before.ContainsKey(x.Key) ||
             (Planner.Mod(x.Key) && before.ContainsKey(Planner.Alternate(x.Key)))).ToDictionary(Paths);
         var snapshot = new Snapshot("应用前备份", DateTimeOffset.Now, false, plan.Baseline.Applied, before, managed);
-        var backup = _store.Record(snapshot);
         report(new("应用", 0, steps.Count));
-        _store.Commit(next, steps, (i, path) => report(new("应用", i, steps.Count, path)));
+        var backup = _store.Commit(next, steps, (i, path) => report(new("应用", i, steps.Count, path)), snapshot, action);
         report(new("已完成", rows.Length, rows.Length));
         return new(backup, $"{snapshot.Time.LocalDateTime:yyyy-MM-dd HH:mm:ss} · 应用前备份 · {before.Count} 项", 0, 0);
     }

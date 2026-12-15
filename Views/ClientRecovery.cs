@@ -6,62 +6,46 @@ namespace SweetPotatoManager.Views;
 
 public sealed partial class ClientPage
 {
-    private async void BackupClicked(object sender, RoutedEventArgs e)
+    private HistoryEntry? _incoming;
+    private bool _fromHistory;
+
+    protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
     {
-        if (Busy || _engine == null) return;
-        (int Count, long Bytes)[] sizes;
-        try { sizes = _engine.BackupSizes(); }
-        catch (Exception ex) { await UiHelpers.ShowAsync(XamlRoot, "无法读取配置文件", ex.Message); return; }
-        var panel = new StackPanel { Spacing = 6 };
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "备份游戏配置", Content = panel,
-            PrimaryButtonText = "创建备份", CloseButtonText = "取消" };
-        var estimate = Paragraph("", 13);
-        string[] labels = ["游戏选项与按键 · options.txt", "Mod 配置 · config/", "光影设置 · shaderpacks/*.txt"];
-        var boxes = labels.Select((text, i) => new CheckBox
-        {
-            Content = $"{text}   ({sizes[i].Count})", IsChecked = sizes[i].Count > 0, IsEnabled = sizes[i].Count > 0
-        }).ToArray();
-        void UpdateEstimate()
-        {
-            var selected = sizes.Where((_, i) => boxes[i].IsChecked == true).ToList();
-            dialog.IsPrimaryButtonEnabled = selected.Count > 0;
-            estimate.Text = $"预计 {selected.Sum(x => x.Count)} 个文件 · {UpdateItem.SizeText(selected.Sum(x => x.Bytes))}";
-        }
-        foreach (var box in boxes)
-        {
-            panel.Children.Add(box);
-            box.Click += (_, _) => UpdateEstimate();
-        }
-        UpdateEstimate();
-        panel.Children.Add(estimate);
-        panel.Children.Add(Paragraph("保存在本机实例的 .sweetpotato/updates/，可从「备份与恢复」还原。不包含世界存档。", 13));
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await Run(async (report, ct) =>
-        {
-            var selection = boxes.Select(x => x.IsChecked == true).ToArray();
-            var count = await Task.Run(() => _engine.Backup(selection[0], selection[1], selection[2], report, ct), ct);
-            ShowMessage($"已备份 {count} 个配置文件", "可从「备份与恢复」逐个还原。");
-        });
+        base.OnNavigatedTo(e);
+        _incoming = e.Parameter as HistoryEntry;
     }
 
-    private async void HistoryClicked(object sender, RoutedEventArgs e)
+    private async Task ResumeAsync()
     {
-        if (_returnTo != null || Busy) return;
-        HistoryEntry? selected = null;
-        await Run(async (_, ct) =>
+        if (_incoming is { } entry)
         {
-            var history = await Task.Run(() => _engine!.History(), ct);
-            if (history.Count == 0) { ShowMessage("暂无历史记录"); return; }
-            var list = new ListView { MaxHeight = 340, SelectedIndex = -1 };
-            foreach (var record in history) list.Items.Add(Paragraph(record.ToString(), 13));
-            list.SelectedIndex = 0;
-            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "备份与恢复", Content = list,
-                PrimaryButtonText = "预览恢复", CloseButtonText = "取消" };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && list.SelectedIndex >= 0)
-                selected = history[list.SelectedIndex];
-            ShowMessage("");
-        });
-        if (selected != null) await PreviewAsync(selected, MoreButton);
+            _incoming = null;
+            _fromHistory = true;
+            _returnTo ??= CaptureState();
+            if (_plan != null) foreach (var row in _plan.Items) row.PropertyChanged -= OnChoiceChanged;
+            _plan = null;
+            Rows.ItemsSource = null;
+            _sections.Clear();
+            PageTitle.Text = "恢复预览";
+            Subtitle.Text = "正在核对本地文件…";
+            Empty.Text = "";
+            HistoryButton.Visibility = CheckButton.Visibility = Visibility.Collapsed;
+            BackButton.Content = "← 返回历史与恢复";
+            BackButton.Visibility = Visibility.Visible;
+            await PreviewAsync(entry, null);
+        }
+        else if (_fromHistory)
+        {
+            _fromHistory = false;
+            BackButton.Content = "← 返回更新和下载";
+            if (_returnTo != null) await ReturnToUpdatesAsync();
+            else if (_plan == null) await Scan(false);
+        }
+    }
+
+    private void HistoryClicked(object sender, RoutedEventArgs e)
+    {
+        if (_returnTo == null && !Busy) AppServices.Navigate("history");
     }
 
     private Task PreviewAsync(HistoryEntry entry, Control? origin)
@@ -75,7 +59,11 @@ public sealed partial class ClientPage
         }, () => PreviewAsync(entry, origin), "重试预览");
     }
 
-    private async void BackClicked(object sender, RoutedEventArgs e) => await ReturnToUpdatesAsync();
+    private async void BackClicked(object sender, RoutedEventArgs e)
+    {
+        if (_fromHistory) AppServices.Navigate("history");
+        else await ReturnToUpdatesAsync();
+    }
 
     private Task ReturnToUpdatesAsync() => Run(async (report, ct) =>
     {

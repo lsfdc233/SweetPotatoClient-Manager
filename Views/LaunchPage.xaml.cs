@@ -1,3 +1,4 @@
+using SweetPotatoManager.Services.Updates;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -111,7 +112,16 @@ public sealed partial class LaunchPage : Page
         try
         {
             _context.StartingGame = true;
-            if (new SweetPotatoManager.Services.Updates.UpdateStore(version.Directory).HasJournal)
+            var root = version.Directory;
+            var store = new UpdateStore(root);
+            string? stateKey = null;
+            LaunchInfo.Message = "正在记录启动前的 Mod 组合…";
+            try
+            {
+                stateKey = await Task.Run(() => new UpdateEngine(root, new RepositoryService()).CaptureLaunchState(default));
+            }
+            catch (Exception ex) { _context.AddLog("未能记录启动前清单 " + ex.Message); }
+            if (store.HasJournal)
                 throw new IOException("上次更新中断，请先打开「更新和下载」恢复。");
             NotificationService.Show("开始启动游戏", version.Name);
             var process = await MinecraftLauncher.LaunchAsync(
@@ -120,13 +130,21 @@ public sealed partial class LaunchPage : Page
                 memory,
                 message => DispatcherQueue.TryEnqueue(() => AppendLog(message)));
             _context.Game = process;
+            var launch = new LaunchRecord(DateTimeOffset.Now, stateKey);
+            void Record(LaunchRecord entry)
+            {
+                try { entry.Write(root); }
+                catch (Exception ex) { _context.AddLog("未能保存运行记录 " + ex.Message); }
+            }
             AppendLog("Java 已启动，PID=" + process.Id);
             LaunchInfo.Message = "SweetPotatoClient 已启动。";
             LaunchInfo.Severity = InfoBarSeverity.Success;
 
             _ = Task.Run(async () =>
             {
+                Record(launch);
                 await process.WaitForExitAsync();
+                Record(launch with { End = DateTimeOffset.Now, Code = process.ExitCode });
                 sw.Stop();
                 DispatcherQueue.TryEnqueue(() =>
                 {
