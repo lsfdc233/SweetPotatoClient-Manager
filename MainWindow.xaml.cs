@@ -26,10 +26,15 @@ public sealed partial class MainWindow : Window
 
         Title = "SweetPotatoClient Manager";
         PaneVersion.Text = AppInfo.Version;
-        ResizeAndCenter(1180, 800);
+        ResizeAndCenter(1280, 820);
         ApplyBackdrop();
         ConfigureCaption();
 
+        RootGrid.SizeChanged += (_, e) =>
+        {
+            if (_currentTag == "home" && (e.NewSize.Width < 1200) != (e.PreviousSize.Width < 1200))
+                HomePane();
+        };
         RootGrid.Loaded += MainWindow_Loaded;
     }
 
@@ -65,6 +70,7 @@ public sealed partial class MainWindow : Window
         {
             await PromptPlayerNameAsync();
         }
+        if (ContentFrame.Content is OverviewPage home) home.WelcomeToday();
         await _context.CheckReleaseAsync();
     }
 
@@ -172,6 +178,15 @@ public sealed partial class MainWindow : Window
         _context.AddLog("首次配置已保存：" + ConfigStore.ConfigFile);
     }
 
+    internal Grid HomeOverlay => RootGrid;
+
+    private void HomePane()
+    {
+        bool compact = RootGrid.ActualWidth is > 0 and < 1200;
+        NavView.PaneDisplayMode = compact ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = !compact;
+    }
+
     private void ForceHome()
     {
         if (NavView.MenuItems.Count == 0) return;
@@ -197,12 +212,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
     private void ResizeAndCenter(int width, int height)
     {
         try
         {
-            AppWindow.Resize(new SizeInt32(width, height));
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            var scale = Math.Max(1, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d);
+            width = Math.Min((int)(width * scale), area.WorkArea.Width - 32);
+            height = Math.Min((int)(height * scale), area.WorkArea.Height - 32);
+            AppWindow.Resize(new SizeInt32(width, height));
             AppWindow.Move(new PointInt32(
                 area.WorkArea.X + (area.WorkArea.Width - width) / 2,
                 area.WorkArea.Y + (area.WorkArea.Height - height) / 2));
@@ -273,12 +294,21 @@ public sealed partial class MainWindow : Window
         if (!updates) ResetUpdatePages();
         NavView.PaneDisplayMode = updates ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
         NavView.IsPaneOpen = !updates;
-        ContentFrame.Navigate(pageType, tag == "client" ? _restore : tag == "history" ? _versionPath : null);
+        if (tag == "home") HomePane();
+        ContentFrame.Navigate(pageType, tag == "client" ? _restore : tag == "history" ? (_homeBackup ? (object)true : _versionPath) : null);
         if (updates && ContentFrame.Content is Page current && !_updatePages.Contains(current))
         {
             _updatePages.Add(current);
         }
     }
+
+    internal void CreateHomeBackup()
+    {
+        _homeBackup = true;
+        try { Navigate("history"); }
+        finally { _homeBackup = false; }
+    }
+    private bool _homeBackup;
 
     public void ShowHome()
     {

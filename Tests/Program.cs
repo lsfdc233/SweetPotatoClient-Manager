@@ -7,6 +7,15 @@ var folder = Directory.CreateTempSubdirectory("sp-test-");
 var root = folder.FullName;
 try
 {
+    if (args is ["--home-readonly", var clientRoot])
+    {
+        var liveStore = new UpdateStore(clientRoot);
+        var list = HomeServer.Read(liveStore);
+        var scan = RunHistory.Scan(liveStore,default,cache:false);
+        var days = HomeDay.Build(scan.Runs, DateTimeOffset.Now);
+        Console.WriteLine($"Home: {list.Length} servers, {scan.Runs.Count} runs, {scan.Skipped.Count} skipped, {days.Count(d=>d.Active)} active days, {days.Sum(d=>d.Crashes)} crashes, {days.Sum(d=>d.StartupFailures)} startup failures");
+        return;
+    }
     if (args is ["--runs", var instance])
     {
         var runs = RunHistory.Scan(new UpdateStore(instance), default, cache: false);
@@ -52,6 +61,7 @@ try
         }
         return;
     }
+    HomeTests.Run(Path.Combine(root,"home-tests"),Check);
     HistoryTests.Run(Path.Combine(root,"history-tests"), Check);
     await TimelineTests.Run(Path.Combine(root,"timeline-tests"), Check);
     string a = new('a', 40), b = new('b', 40);

@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Services/Updates/*.cs;../Services/Git/*.cs;../Services/Models.cs;../Services/RepositoryService.cs"/>
+    <Compile Include="../Services/Updates/*.cs;../Services/Git/*.cs;../Services/Home*.cs;../Services/Models.cs;../Services/RepositoryService.cs"/>
     <PackageReference Include="SharpZipLib" Version="1.4.2"/>
   </ItemGroup>
 </Project>

@@ -1,4 +1,3 @@
-using SweetPotatoManager.Services.Updates;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,7 +14,13 @@ public sealed partial class LaunchPage : Page
     {
         InitializeComponent();
         _context = AppServices.RequireContext();
-        Loaded += (_, _) => RefreshPage();
+        Loaded += (_, _) =>
+        {
+            _context.GameChanged += SyncLaunch;
+            RefreshPage();
+            SyncLaunch();
+        };
+        Unloaded += (_, _) => _context.GameChanged -= SyncLaunch;
     }
 
     private void RefreshPage()
@@ -91,82 +96,35 @@ public sealed partial class LaunchPage : Page
             return;
         }
 
-        var memory = (int)Math.Clamp(MemoryBox.Value, 512, 65536);
-        ConfigStore.Update(c =>
-        {
-            c.PlayerName = player;
-            c.LaunchVersion = version.Name;
-            c.MemoryMb = memory;
-        });
-        _context.State.PlayerName = player;
-
-        LaunchButton.IsEnabled = false;
-        LaunchProgress.IsActive = true;
-        LaunchProgress.Visibility = Visibility.Visible;
-        LaunchInfo.Severity = InfoBarSeverity.Informational;
-        LaunchInfo.Message = "正在启动 SweetPotatoClient...";
-        LaunchInfo.IsOpen = true;
         LogBox.Text = "";
-        var sw = Stopwatch.StartNew();
-
+        LaunchInfo.Severity = InfoBarSeverity.Informational;
+        LaunchInfo.Message = "正在记录启动前的 Mod 组合…";
+        LaunchInfo.IsOpen = true;
         try
         {
-            _context.StartingGame = true;
-            var root = version.Directory;
-            var store = new UpdateStore(root);
-            string? stateKey = null;
-            LaunchInfo.Message = "正在记录启动前的 Mod 组合…";
-            try
-            {
-                stateKey = await Task.Run(() => new UpdateEngine(root, new RepositoryService()).CaptureLaunchState(default));
-            }
-            catch (Exception ex) { _context.AddLog("未能记录启动前清单 " + ex.Message); }
-            if (store.HasJournal)
-                throw new IOException("上次更新中断，请先打开「更新和下载」恢复。");
-            NotificationService.Show("开始启动游戏", version.Name);
-            var process = await MinecraftLauncher.LaunchAsync(
-                version,
-                player,
-                memory,
-                message => DispatcherQueue.TryEnqueue(() => AppendLog(message)));
-            _context.Game = process;
-            var launch = new LaunchRecord(DateTimeOffset.Now, stateKey);
-            void Record(LaunchRecord entry)
-            {
-                try { entry.Write(root); }
-                catch (Exception ex) { _context.AddLog("未能保存运行记录 " + ex.Message); }
-            }
-            AppendLog("Java 已启动，PID=" + process.Id);
+            await _context.StartAsync(version, player, (int)MemoryBox.Value, AppendLog);
             LaunchInfo.Message = "SweetPotatoClient 已启动。";
             LaunchInfo.Severity = InfoBarSeverity.Success;
-
-            _ = Task.Run(async () =>
-            {
-                Record(launch);
-                await process.WaitForExitAsync();
-                Record(launch with { End = DateTimeOffset.Now, Code = process.ExitCode });
-                sw.Stop();
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    AppendLog($"游戏进程退出：code={process.ExitCode}，运行 {sw.Elapsed.TotalSeconds:F1}s");
-                    LaunchButton.IsEnabled = true;
-                    LaunchProgress.IsActive = false;
-                    LaunchProgress.Visibility = Visibility.Collapsed;
-                    NotificationService.UpdateCompleted("游戏", $"进程已退出（{process.ExitCode}）");
-                });
-            });
         }
         catch (Exception ex)
         {
             AppendLog("启动失败：" + ex);
             LaunchInfo.Severity = InfoBarSeverity.Error;
             LaunchInfo.Message = ex.Message;
-            LaunchButton.IsEnabled = true;
-            LaunchProgress.IsActive = false;
-            LaunchProgress.Visibility = Visibility.Collapsed;
-            NotificationService.UpdateFailed("游戏", ex.Message);
         }
-        finally { _context.StartingGame = false; }
+        finally { SyncLaunch(); }
+    }
+
+    private void SyncLaunch()
+    {
+        LaunchButton.IsEnabled = _version != null && !_context.StartingGame && _context.Game is not { HasExited: false };
+        LaunchProgress.IsActive = _context.StartingGame;
+        LaunchProgress.Visibility = _context.StartingGame ? Visibility.Visible : Visibility.Collapsed;
+        if (LaunchInfo.Severity != InfoBarSeverity.Error && !_context.StartingGame && _context.Game is { HasExited: true } game)
+        {
+            LaunchInfo.Message = $"游戏进程已退出（{game.ExitCode}）";
+            LaunchInfo.Severity = InfoBarSeverity.Informational;
+        }
     }
 
     private void AppendLog(string message)

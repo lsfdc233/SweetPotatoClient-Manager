@@ -23,6 +23,7 @@ public sealed partial class HistoryPage : Page
     private bool _setting;
     private int _render;
     private string? _incoming;
+    private bool _createBackup;
     private readonly Stack<Location> _previous = [];
     private Location? _return;
     private sealed record Location(HistoryFilter Filter, string? Key, double Y, double Offset, bool Focus, string? FilePath = null);
@@ -56,6 +57,11 @@ public sealed partial class HistoryPage : Page
                 SetFilter(new(path, EventType.Version));
             }
             await Refresh(_return);
+            if (_createBackup && IsLoaded && BackupButton.IsEnabled)
+            {
+                _createBackup = false;
+                BackupClicked(BackupButton, new RoutedEventArgs());
+            }
             _return = null;
         };
     }
@@ -64,6 +70,7 @@ public sealed partial class HistoryPage : Page
     {
         base.OnNavigatedTo(e);
         _incoming = e.Parameter as string;
+        _createBackup = e.Parameter is true;
     }
 
     protected override void OnNavigatingFrom(Microsoft.UI.Xaml.Navigation.NavigatingCancelEventArgs e)

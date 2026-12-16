@@ -4,14 +4,14 @@ using Microsoft.UI.Xaml;
 
 namespace SweetPotatoManager.Services;
 
-public sealed class ManagerContext
+public sealed partial class ManagerContext
 {
     private readonly DispatcherQueue _dispatcher;
     private readonly ClientService _clientService = new();
 
     public ManagerState State { get; } = new();
-    public Process? Game { get; set; }
-    public bool StartingGame { get; set; }
+    public Process? Game { get; private set; }
+    public bool StartingGame { get; private set; }
     public string? AvatarPath { get; private set; }
 
 
@@ -49,7 +49,7 @@ public sealed class ManagerContext
         }
         State.ClientPath = client ?? "";
 
-        await LoadAvatarAsync();
+        _ = LoadAvatarAsync();
         await RefreshClientAsync();
         AddLog("配置文件：" + ConfigStore.ConfigFile);
         AddLog("客户端：" + (string.IsNullOrWhiteSpace(client) ? "未找到" : client));
@@ -61,7 +61,9 @@ public sealed class ManagerContext
 
     public async Task LoadAvatarAsync()
     {
-        var path = await PlayerService.LoadAvatarAsync(State.PlayerName);
+        var name = State.PlayerName;
+        var path = await PlayerService.LoadAvatarAsync(name);
+        if (State.PlayerName != name) return;
         AvatarPath = path ?? PlayerService.FallbackAvatar();
         StateChanged?.Invoke();
     }
