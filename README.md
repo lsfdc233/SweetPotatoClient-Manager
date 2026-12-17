@@ -4,7 +4,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-> **[按需更新预览版 v0.2.6-02501-preview.1](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.2.6-02501-preview.1)** · 下载 Windows x64 便携 ZIP，完整解压至独立的可写目录，运行 `SweetPotatoClient-Manager.exe`。本预览版未签名。需要稳定版请前往 [正式发布页](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/latest)。
+> **[按需更新预览版 v0.3.0-03016](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.0-03016)** · 下载 Windows x64 便携 ZIP，完整解压至独立的可写目录，运行 `SweetPotatoClient-Manager.exe`。本预览版未签名。需要稳定版请前往 [正式发布页](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/latest)。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
