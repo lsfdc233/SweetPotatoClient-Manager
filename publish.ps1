@@ -27,7 +27,8 @@ Write-Host "Output: $Target"
 Write-Host "Size: $Size MB / $Count files"
 
 if ($Zip) {
-    $ZipPath = Join-Path $Root "dist\SweetPotatoClient-Manager-v0.2.5-02500.zip"
+    $Version = (Get-Content -LiteralPath (Join-Path $Root "VERSION") -Raw).Trim()
+    $ZipPath = Join-Path $Root "dist\SweetPotatoClient-Manager-$Version.zip"
     if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
     Compress-Archive -Path (Join-Path $Target "*") -DestinationPath $ZipPath -CompressionLevel Optimal
     $ZipSize = [math]::Round((Get-Item $ZipPath).Length / 1MB, 2)

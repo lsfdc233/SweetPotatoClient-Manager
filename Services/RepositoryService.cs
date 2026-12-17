@@ -1,277 +1,127 @@
-using System.IO.Compression;
 using System.Net.Http;
-using System.Text;
 using System.Text.Json;
+using SweetPotatoManager.Services.Git;
+using SweetPotatoManager.Services.Updates;
 
 namespace SweetPotatoManager.Services;
 
-public sealed class RepositoryService
+public interface IUpdateSource
 {
-    private static readonly HttpClient Http = new()
-    {
-        Timeout = TimeSpan.FromMinutes(30),
-    };
+    Task<string> LatestAsync(CancellationToken ct);
+    Task<Dictionary<string, Artifact>> TreeAsync(string commit, CancellationToken ct);
+    Task DownloadAsync(Artifact file, string output, int attempt, Action<long, long?> report, CancellationToken ct);
+}
 
-    public async Task<string> GetLatestHashAsync(string branch = "main", CancellationToken ct = default)
+public sealed class RepositoryService : IUpdateSource, IReleaseNotes
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(40) };
+
+    public Task<string> LatestAsync(CancellationToken ct) => new GitStreamingService().GetLatestHashAsync(ct: ct);
+
+    public async Task<IReadOnlyList<GitNote>> NotesAsync(string from, string target, CancellationToken ct)
     {
-        using var json = await GetJsonAsync($"{AppInfo.ClientRepositoryApi}/git/commits/{Uri.EscapeDataString(branch)}", ct);
-        return json.RootElement.TryGetProperty("sha", out var sha) ? sha.GetString() ?? "" : "";
+        if (!UpdateStore.IsOid(target)) throw new InvalidDataException("发布编号无效");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var compare = UpdateStore.IsOid(from) && !target.Equals(from, StringComparison.OrdinalIgnoreCase);
+        var path = compare ? $"compare/{from}...{target}" : $"git/commits/{target}";
+        using var doc = JsonDocument.Parse(await Http.GetByteArrayAsync(
+            $"{AppInfo.ClientRepositoryApi}/{path}", timeout.Token));
+        var json = doc.RootElement;
+        if (!compare) return GitNote.Read(json) is { } note ? [note] : [];
+        return json.GetProperty("commits").EnumerateArray().Reverse().Select(GitNote.Read).OfType<GitNote>().ToArray();
     }
 
-    public async Task<UpdatePreview> CompareAsync(string clientPath, CancellationToken ct = default)
+    public async Task<Dictionary<string, Artifact>> TreeAsync(string commit, CancellationToken ct)
     {
-        var local = AppEnvironment.ReadVersion(clientPath);
-        if (string.IsNullOrWhiteSpace(local))
-        {
-            return new UpdatePreview { ClientPath = clientPath, Error = "客户端缺少 version.txt" };
-        }
+        var client = new GitSmartHttpClient(AppInfo.ClientRepositoryGit);
+        await client.DiscoverAsync(ct);
+        if (!client.SupportsFilter)
+            throw new IOException("上游未提供 Git 目录树过滤能力，已停止本次检查以避免全量下载。");
 
-        var latest = await GetLatestHashAsync("main", ct);
-        if (string.IsNullOrWhiteSpace(latest))
-        {
-            return new UpdatePreview { ClientPath = clientPath, LocalVersion = local, Error = "无法获取最新提交" };
-        }
-        if (string.Equals(local, latest, StringComparison.OrdinalIgnoreCase))
-        {
-            return new UpdatePreview
-            {
-                ClientPath = clientPath,
-                LocalVersion = local,
-                LatestVersion = latest,
-                Behind = 0,
-            };
-        }
-
-        using var json = await GetJsonAsync($"{AppInfo.ClientRepositoryApi}/compare/{local}...{latest}", ct);
-        var root = json.RootElement;
-        var behind = root.TryGetProperty("total_commits", out var totalNode) ? totalNode.GetInt32() : 0;
-        var commits = new List<CommitInfo>();
-        if (root.TryGetProperty("commits", out var commitsNode) && commitsNode.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in commitsNode.EnumerateArray())
-            {
-                var sha = item.TryGetProperty("sha", out var s) ? s.GetString() ?? "" : "";
-                var commit = item.TryGetProperty("commit", out var c) ? c : default;
-                var message = commit.ValueKind == JsonValueKind.Object &&
-                              commit.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
-                var author = commit.ValueKind == JsonValueKind.Object &&
-                             commit.TryGetProperty("author", out var a) &&
-                             a.TryGetProperty("name", out var an) ? an.GetString() ?? "" : "";
-                var created = commit.ValueKind == JsonValueKind.Object &&
-                              commit.TryGetProperty("author", out var ad) &&
-                              ad.TryGetProperty("date", out var dt) ? dt.GetString() ?? "" : "";
-                var title = message.Replace("\r\n", "\n").Split('\n').FirstOrDefault()?.Trim() ?? "";
-                var files = await GetCommitFilesAsync(sha, ct);
-                commits.Add(new CommitInfo
-                {
-                    Sha = sha,
-                    Title = title,
-                    Message = message.Trim(),
-                    Author = author,
-                    Created = created,
-                    Files = files,
-                });
-            }
-        }
-
-        var operations = new List<RepositoryOperation>();
-        if (root.TryGetProperty("files", out var filesNode) && filesNode.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var file in filesNode.EnumerateArray())
-            {
-                var path = file.TryGetProperty("filename", out var fn) ? fn.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                var previous = file.TryGetProperty("previous_filename", out var pn) ? pn.GetString() ?? "" : "";
-                var status = file.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
-                operations.Add(new RepositoryOperation
-                {
-                    Path = path,
-                    OldPath = previous,
-                    Kind = ParseKind(status),
-                });
-            }
-        }
-
-        return new UpdatePreview
-        {
-            ClientPath = clientPath,
-            LocalVersion = local,
-            LatestVersion = latest,
-            Behind = behind > 0 ? behind : commits.Count,
-            Commits = commits,
-            Operations = operations,
-        };
-    }
-
-    private static FileChangeKind ParseKind(string status)
-    {
-        return status.ToLowerInvariant() switch
-        {
-            "added" => FileChangeKind.Added,
-            "removed" or "deleted" => FileChangeKind.Deleted,
-            "renamed" => FileChangeKind.Renamed,
-            _ => FileChangeKind.Modified,
-        };
-    }
-
-    private async Task<IReadOnlyList<FileChangeInfo>> GetCommitFilesAsync(string sha, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(sha)) return Array.Empty<FileChangeInfo>();
+        var temp = Directory.CreateTempSubdirectory("sp-tree-");
         try
         {
-            using var json = await GetJsonAsync($"{AppInfo.ClientRepositoryApi}/git/commits/{sha}", ct);
-            if (!json.RootElement.TryGetProperty("files", out var files) ||
-                files.ValueKind != JsonValueKind.Array)
+            var fetch = await client.FetchAsync(commit, null, false, true, temp.FullName,
+                filterBlobNone: true, ct: ct);
+            using var store = fetch.Store;
+            if (!store.TryGet(commit, out var head) || head.Type != GitObjectType.Commit)
+                throw new MissingGitObjectException(commit);
+            var resolver = new GitTreeResolver(store, temp.FullName);
+            var tree = resolver.Resolve(GitCommitParser.ReadTreeSha(head.ReadBytes()));
+            var result = tree.Values.Where(x => x.Mode is "100644" or "100755")
+                .ToDictionary(x => x.Path, x => new Artifact(x.BlobSha, x.Path, commit), StringComparer.OrdinalIgnoreCase);
+            if (result.TryGetValue("sweetpotato-release.json", out var descriptor))
             {
-                return Array.Empty<FileChangeInfo>();
-            }
-            var result = new List<FileChangeInfo>();
-            foreach (var file in files.EnumerateArray())
-            {
-                var path = file.TryGetProperty("filename", out var fn) ? fn.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                var previous = file.TryGetProperty("previous_filename", out var pn) ? pn.GetString() ?? "" : "";
-                var status = file.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
-                result.Add(new FileChangeInfo
+                var path = Path.Combine(temp.FullName, "release.json");
+                await DownloadAsync(descriptor, path, 0, (_, _) => { }, ct);
+                if (UpdateStore.Hash(path) != descriptor.Blob) throw new InvalidDataException("发布清单校验失败");
+                var meta = JsonSerializer.Deserialize<Artifact[]>(await File.ReadAllTextAsync(path, ct), JsonSerializerOptions.Web)
+                    ?? throw new InvalidDataException("发布清单为空");
+                foreach (var item in meta)
                 {
-                    Path = path,
-                    OldPath = previous,
-                    Kind = ParseKind(status),
-                });
+                    if (!result.TryGetValue(item.SourcePath, out var entry) || item.Blob != entry.Blob)
+                        throw new InvalidDataException("发布清单与 Git 不一致 " + item.SourcePath);
+                    result[item.SourcePath] = item with { Commit = commit, SourcePath = entry.SourcePath };
+                }
             }
+            if (resolver.Directories.TryGetValue("mods", out var mods))
+                await FillModSizesAsync(result, mods, ct);
             return result;
         }
-        catch
-        {
-            return Array.Empty<FileChangeInfo>();
-        }
+        finally { temp.Delete(true); }
     }
 
-    public async Task DownloadRawAsync(
-        string path,
-        string hash,
-        string target,
-        CancellationToken ct = default)
+    // Only enrich known Git entries. An incomplete API page must never imply a deletion.
+    private static async Task FillModSizesAsync(Dictionary<string, Artifact> files, string tree, CancellationToken ct)
     {
-        var encoded = string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
-        var url = $"{AppInfo.ClientRepositoryApi}/raw/{encoded}?ref={Uri.EscapeDataString(hash)}";
-        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new IOException($"下载 {path} 失败：HTTP {(int)response.StatusCode}");
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(target) ?? AppEnvironment.TempRoot);
-        await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = File.Create(target);
-        await input.CopyToAsync(output, ct);
-    }
-
-    public async Task InstallArchiveAsync(
-        string target,
-        string hash,
-        IProgress<(long Done, long Total)>? progress,
-        CancellationToken ct = default)
-    {
-        Directory.CreateDirectory(AppEnvironment.TempRoot);
-        var zip = Path.Combine(AppEnvironment.TempRoot, $"client-{hash[..12]}.zip");
-        if (!File.Exists(zip))
-        {
-            var url = $"{AppInfo.ClientRepositoryApi}/archive/{hash}.zip";
-            await DownloadToFileAsync(url, zip, progress, ct);
-        }
-
-        var staging = Path.Combine(AppEnvironment.TempRoot, "extract-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(staging);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
         try
         {
-            ZipFile.ExtractToDirectory(zip, staging, true);
-            var root = ResolveArchiveRoot(staging);
-            CopyDirectory(root, target);
-            Directory.CreateDirectory(target);
-            AppEnvironment.WriteVersion(target, hash);
+            using var json = JsonDocument.Parse(await Http.GetByteArrayAsync(
+                $"{AppInfo.ClientRepositoryApi}/git/trees/{tree}?per_page=1000", timeout.Token));
+            foreach (var entry in json.RootElement.GetProperty("tree").EnumerateArray())
+            {
+                var key = "mods/" + entry.GetProperty("path").GetString();
+                if (files.TryGetValue(key, out var file) && entry.GetProperty("sha").GetString() == file.Blob &&
+                    entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes))
+                    files[key] = file with { Size = bytes };
+            }
         }
-        finally
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            try { Directory.Delete(staging, true); } catch { }
+            AppEnvironment.Log("未获取到 Mod 大小，下载时再确认 " + ex.Message);
         }
     }
 
-    private static string ResolveArchiveRoot(string staging)
-    {
-        var entries = Directory.GetFileSystemEntries(staging);
-        if (entries.Length != 1 || !Directory.Exists(entries[0])) return staging;
-        var only = entries[0];
-        if (File.Exists(Path.Combine(only, "version.txt")) ||
-            Directory.Exists(Path.Combine(only, "mods")) ||
-            Directory.Exists(Path.Combine(only, "config")))
-        {
-            return only;
-        }
-        return staging;
-    }
+    public static string RawUrl(Artifact file) => $"{AppInfo.ClientRepositoryApi}/raw/" +
+        string.Join("/", file.SourcePath.Split('/').Select(Uri.EscapeDataString)) + "?ref=" + file.Commit;
 
-    private static void CopyDirectory(string source, string target)
+    public async Task DownloadAsync(Artifact file, string output, int attempt,
+        Action<long, long?> report, CancellationToken ct)
     {
-        Directory.CreateDirectory(target);
-        foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
-        {
-            Directory.CreateDirectory(Path.Combine(target, Path.GetRelativePath(source, directory)));
-        }
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(source, file);
-            var destination = Path.Combine(target, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(destination) ?? target);
-            File.Copy(file, destination, true);
-        }
-    }
-
-    private static async Task DownloadToFileAsync(
-        string url,
-        string target,
-        IProgress<(long Done, long Total)>? progress,
-        CancellationToken ct)
-    {
+        if (!UpdateStore.IsOid(file.Commit)) throw new IOException("历史原件已丢失，无法从上游恢复");
+        var url = RawUrl(file);
+        if (attempt > 0 && file.Mirrors is { Length: > 0 } mirrors &&
+            Uri.TryCreate(mirrors[(attempt - 1) % mirrors.Length], UriKind.Absolute, out var mirror)
+            && mirror.Scheme == Uri.UriSchemeHttps) url = mirror.AbsoluteUri;
         using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new IOException($"下载失败：HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
-        }
-        var total = response.Content.Headers.ContentLength ?? -1;
+        response.EnsureSuccessStatusCode();
+        var total = response.Content.Headers.ContentLength ?? file.Size;
         await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = File.Create(target);
-        var buffer = new byte[128 * 1024];
-        long done = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, ct)) > 0)
+        await using var stream = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var buffer = new byte[131072];
+        while (true)
         {
-            await output.WriteAsync(buffer.AsMemory(0, read), ct);
-            done += read;
-            progress?.Report((done, total));
+            idle.CancelAfter(TimeSpan.FromSeconds(45));
+            var count = await input.ReadAsync(buffer, idle.Token);
+            if (count == 0) break;
+            await stream.WriteAsync(buffer.AsMemory(0, count), ct);
+            report(stream.Position, total);
         }
-    }
-
-    private static async Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.UserAgent.ParseAdd("SweetPotatoClient-Manager-WinUI/0.3");
-        using var response = await Http.SendAsync(request, ct);
-        var text = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new IOException($"API {(int)response.StatusCode}：{Shorten(text, 200)}");
-        }
-        return JsonDocument.Parse(text);
-    }
-
-    private static string Shorten(string value, int max) =>
-        string.IsNullOrEmpty(value) || value.Length <= max ? value : value[..max] + "…";
-
-    public async Task<byte[]> DownloadRawBytesAsync(string path, string hash, CancellationToken ct = default)
-    {
-        var encoded = string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
-        var url = $"{AppInfo.ClientRepositoryApi}/raw/{encoded}?ref={Uri.EscapeDataString(hash)}";
-        return await Http.GetByteArrayAsync(url, ct);
+        report(stream.Position, total);
     }
 }

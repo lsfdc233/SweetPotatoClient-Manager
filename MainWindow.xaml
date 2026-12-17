@@ -9,7 +9,24 @@
     Title="SweetPotatoClient Manager">
 
     <Grid x:Name="RootGrid" Background="Transparent">
-        <NavigationView
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="FocusSearch"/>
+        </Grid.KeyboardAccelerators>
+        <Grid x:Name="Caption" Height="48" Background="Transparent">
+            <StackPanel x:Name="Brand" Orientation="Horizontal" Spacing="10" Margin="16,0,0,0"
+                        VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False">
+                <Image Source="ms-appx:///icon.ico" Width="22" Height="22"/>
+                <TextBlock x:Name="BrandName" Text="神秘红薯管理器" FontSize="14" VerticalAlignment="Center"/>
+            </StackPanel>
+            <AutoSuggestBox x:Name="WindowSearch" Width="460" VerticalAlignment="Center" HorizontalAlignment="Center"
+                            QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索管理器功能"
+                            TextChanged="SearchEdited" QuerySubmitted="SearchSubmitted" PreviewKeyDown="SearchKeyDown"/>
+        </Grid>
+        <NavigationView Grid.Row="1" IsTitleBarAutoPaddingEnabled="False"
             x:Name="NavView"
             PaneDisplayMode="Left"
             IsBackButtonVisible="Collapsed"
@@ -18,23 +35,15 @@
             OpenPaneLength="250"
             CompactPaneLength="52"
             SelectionChanged="NavSelectionChanged">
-            <NavigationView.PaneHeader>
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,10,0,6">
-                    <Border Width="38" Height="38" CornerRadius="12"
-                            Background="{ThemeResource AccentFillColorSecondaryBrush}">
-                        <Image Source="ms-appx:///icon.ico" Stretch="UniformToFill"/>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="SweetPotatoClient" FontWeight="SemiBold" FontSize="14"/>
-                        <TextBlock Text="Manager · WinUI" FontSize="11"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                    </StackPanel>
-                </StackPanel>
-            </NavigationView.PaneHeader>
-
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="首页" Tag="home">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="更新和下载" Tag="client">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="历史与恢复" Tag="history">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE81C;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="启动" Tag="launch">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE768;"/></NavigationViewItem.Icon>
@@ -51,17 +60,21 @@
             </NavigationView.MenuItems>
 
             <NavigationView.PaneFooter>
-                <Border Padding="10,8" Margin="4,6,4,10" CornerRadius="10"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="当前玩家" FontSize="10"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <TextBlock x:Name="PanePlayerName" Text="读取中..." FontSize="13" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <TextBlock x:Name="PaneVersion" Text="v0.2.0-02001-winui" FontSize="10"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                    </StackPanel>
-                </Border>
+                <Grid SizeChanged="ProfileSizeChanged">
+                    <PersonPicture x:Name="CompactPlayer" Width="32" Height="32" Margin="0,6,0,14"
+                                   Visibility="Collapsed" HorizontalAlignment="Center"/>
+                    <Border x:Name="PlayerCard" Padding="10,8" Margin="4,6,4,10" CornerRadius="10"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="当前玩家" FontSize="10"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                            <TextBlock x:Name="PanePlayerName" Text="读取中..." FontSize="13" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="PaneVersion" FontSize="10"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </NavigationView.PaneFooter>
 
             <Grid>

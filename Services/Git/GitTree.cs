@@ -42,11 +42,13 @@ public sealed class GitTreeResolver
         return result;
     }
 
+    public Dictionary<string, string> Directories { get; } = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyCollection<string> UsedTrees => _usedTrees;
 
     private void Walk(string treeSha, string prefix, Dictionary<string, GitTreeEntry> result)
     {
         var data = ReadTreeObject(treeSha);
+        Directories.Add(prefix, treeSha);
         _usedTrees.Add(treeSha);
         var offset = 0;
         while (offset < data.Length)
@@ -79,7 +81,7 @@ public sealed class GitTreeResolver
             }
             else
             {
-                result[path] = new GitTreeEntry { Path = path, Mode = mode, BlobSha = blobSha };
+                result.Add(path, new GitTreeEntry { Path = path, Mode = mode, BlobSha = blobSha });
             }
         }
     }

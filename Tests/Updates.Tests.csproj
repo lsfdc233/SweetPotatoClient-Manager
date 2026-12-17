@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Services/Updates/*.cs;../Services/Git/*.cs;../Services/Home*.cs;../Services/Models.cs;../Services/RepositoryService.cs"/>
+    <PackageReference Include="SharpZipLib" Version="1.4.2"/>
+  </ItemGroup>
+</Project>

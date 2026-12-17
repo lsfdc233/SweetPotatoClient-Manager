@@ -4,23 +4,46 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-## 项目位置
+> **[按需更新预览版 v0.3.0-03016](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.0-03016)** · 下载 Windows x64 便携 ZIP，完整解压至独立的可写目录，运行 `SweetPotatoClient-Manager.exe`。本预览版未签名。需要稳定版请前往 [正式发布页](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/latest)。
+>
+> 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
-```text
-D:\lsfdc\Projects\SweetPotatoClient-Manager
-```
+## 快速上手
 
-## 五个页面
+1. 在「安装」选择已有的 SweetPotatoClient 实例，或首次安装完整整合包。
+2. 打开「更新和下载」，查看推荐更新和需要确认的文件。管理器在本机按内容哈希比对 Mod，不上传本地清单。玩家自装或修改过的 Mod 默认保留。
+3. 核对勾选范围和下载量，确认后才会下载所需文件。应用后可以继续处理剩余差异，即使首页已不再提示新版。
+4. 需要撤销时，点击完成提示中的「预览撤销本次变更」，或从「历史与恢复」选择历史记录，确认差异后再恢复。
+
+## 页面
 
 | 页面 | 作用 |
 |---|---|
-| 首页 | 玩家、客户端、版本、更新状态等基本信息 |
+| 首页 | 每日欢迎、启动游戏、最近 30 天的记录和可编辑磁贴 |
+| 更新和下载 | 核对差异、选择新增与禁用、预览并确认恢复 |
+| 历史与恢复 | 查看运行记录与 Mod 组合、创建配置备份、定位历史版本 |
 | 启动 | 只启动配置目录中的 SweetPotatoClient，不扫描其他 Minecraft 实例 |
-| 安装 | 安装 SweetPotatoClient 整合包，检查/更新当前客户端 |
+| 安装 | 安装整合包，选择现有实例，进入「更新和下载」 |
 | 工具 | 开发人员模式、PCL 配置、日志等占位工具 |
 | 关于 | 版本、主/备仓库、贡献者、更新检查 |
 
 启动页是 WinUI 重新设计，不复用 PCL-CE 的 Avalonia 顶栏；只复用 Minecraft 启动参数逻辑。
+
+## 首页和服务器列表
+
+- 点击「编辑卡片」切换标准式、沉浸式或紧凑式，调整每日欢迎、自定义背景与压暗程度。「重播欢迎」可随时预览，点击或按 Esc 跳过。
+- 标准式与沉浸式可查看最近 30 天的活跃和崩溃记录，选择日期可查看详情。紧凑式只显示启动栏。时长来自本地运行记录，包含菜单、挂机等时间，跨午夜按本地日期拆分。运行崩溃和异常退出计入崩溃数，启动失败另列。
+- 「编辑布局」支持拖动排序，也可从尺寸菜单前移、后移、移除或切换 1×1、2×1、1×2、2×2。点击「保存布局」保留改动。快捷访问、冒险计划与外观设置均写入管理器配置目录下的 `home.json`。背景只记录本地路径。
+- 服务器磁贴优先读游戏实例根目录的 `home-servers.json`，可随整合包分发。文件不存在时读取 Java 版 `servers.dat` 的可见条目。首页自动查询前三项中的非维护服务器，点击「全部」可查看其他服务器或刷新。查询失败仍可尝试进入。使用自定义端口时，请在地址中写明端口。
+
+```json
+[
+  { "name": "生存服", "address": "play.example.org:25565", "wiki": "https://example.org/wiki" },
+  { "name": "活动服", "address": "event.example.org", "maintenance": true }
+]
+```
+
+`maintenance` 与 `wiki` 为可选项。维护中的服务器不能从首页进入。配置 HTTPS Wiki 后，可在「快捷访问」中勾选「服务器 Wiki」并选择要打开的地址。
 
 ## 首次启动
 
@@ -55,13 +78,29 @@ SweetPotatoClient.json
 
 启动页只启动配置目录中的这一个客户端。
 
-## Git 流式安装/更新
+## 安装和按需更新
 
-- 内置 Git smart HTTP v2 fetch，无 Git 可执行文件
-- `.sweetpotato/manifest.json` + tree/commit 缓存
-- thin-pack、pack SHA-1 校验、tree-only 基线
-- 安装/更新仍会保护 `options.txt` 和 PCL 配置
-- 下载/安装页负责客户端安装和更新
+首次安装通过内置 Git smart HTTP v2 获取完整快照。打开「更新和下载」会重新扫描差异，按选中项下载。启动时的新版提醒只比较上次成功应用的目标提交与当前上游提交。
+
+### 确认前先看操作范围
+
+| 操作 | 会处理哪些文件 |
+|---|---|
+| 行内新增或禁用 | 仅当前一项，保留其他勾选 |
+| 应用本组已选 | 仅本组符合当前筛选条件的已选项 |
+| 应用全部已选 | 所有分组的已选项，包含被筛选隐藏或折叠的项目。可先点「查看已选」核对 |
+
+- 新增与禁用可以独立选择。名称相似只提示可能关联。只新增时请检查是否会同时加载两个版本。同名路径已被占用时，需要同时勾选禁用旧文件或先腾出路径。
+- 版本说明直接引用上游 Git 提交原文。涉及多个文件或无法明确归属的说明放在本次更新概览。
+- 可选择仅忽略本次发布或持续忽略。通过「更多 → 忽略管理」取消规则。
+
+### 备份与恢复
+
+禁用会将 Mod 移出加载目录，原件保存在实例的 `.sweetpotato/updates/` 下。单个文件可从详情中的「历史」预览恢复。手动删除且没有缓存或下载来源的文件无法还原。
+
+「历史与恢复 → 创建备份」可备份游戏选项、Mod 配置和光影设置。「更新和下载 → 更多」提供手动完整性检查。配置备份不包含世界存档。普通更新失败时会保留已校验的下载。
+
+详见[更新中心的行为、状态文件和测试](docs/update-center.md)。
 
 ## 远程仓库与更新回退
 
@@ -93,15 +132,18 @@ GitHub 主仓库
 
 任一源失败自动尝试下一个；贡献者从 GitHub 主仓库拉取。
 
-当前 GH Release：
+## 构建开发版
 
-```text
-v0.2.5-02500
+在 Windows 上安装 .NET 10 SDK，切换到 `review/incremental-update` 分支后，在项目根目录运行以下命令。
+
+```powershell
+dotnet build SweetPotatoClient-Manager.csproj -c Release -p:Platform=x64 -r win-x64 -o bin/Preview
+dotnet run --project Tests/Updates.Tests.csproj
 ```
 
-包含版本化和自更新 zip。
+运行 `bin/Preview/SweetPotatoClient-Manager.exe` 即可试用。测试使用临时实例和模拟下载源。
 
-## 构建
+## 打包正式安装程序
 
 ```powershell
 .\build-installer.ps1
@@ -127,15 +169,11 @@ v0.2.5-02500
 
 ## 文档
 
+- [更新中心行为与测试](docs/update-center.md)
+- [WinUI 交互与视觉规范](docs/DESIGN.md)
 - [docs/README.md](docs/README.md)
 - [docs/technical.md](docs/technical.md)
 - [docs/changelog.md](docs/changelog.md)
 - [docs/development-rules.md](docs/development-rules.md)
 - [docs/handoff.md](docs/handoff.md)
 - [docs/old-version/README.md](docs/old-version/README.md)
-
-## 当前版本
-
-```text
-v0.2.5-02500
-```

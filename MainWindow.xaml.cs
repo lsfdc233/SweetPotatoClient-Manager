@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SweetPotatoManager.Services;
 using SweetPotatoManager.Views;
+using SweetPotatoManager.Services.Updates;
+using Microsoft.UI.Xaml.Navigation;
 using Windows.Graphics;
 
 namespace SweetPotatoManager;
@@ -24,9 +26,15 @@ public sealed partial class MainWindow : Window
 
         Title = "SweetPotatoClient Manager";
         PaneVersion.Text = AppInfo.Version;
-        ResizeAndCenter(1180, 800);
+        ResizeAndCenter(1280, 820);
         ApplyBackdrop();
+        ConfigureCaption();
 
+        RootGrid.SizeChanged += (_, e) =>
+        {
+            if (_currentTag == "home" && (e.NewSize.Width < 1200) != (e.PreviousSize.Width < 1200))
+                HomePane();
+        };
         RootGrid.Loaded += MainWindow_Loaded;
     }
 
@@ -46,21 +54,6 @@ public sealed partial class MainWindow : Window
             await ShowFirstRunSetupAsync();
         }
 
-        if (!string.IsNullOrWhiteSpace(_context.State.ClientPath) &&
-            !IsValidVersion(AppEnvironment.ReadVersion(_context.State.ClientPath)))
-        {
-            var repair = await UiHelpers.ConfirmAsync(
-                RootGrid.XamlRoot,
-                "无法获取客户端版本",
-                "version.txt 缺失或内容错误，将从上游重新拉取客户端文件。\n\n" +
-                "会先备份 options.txt，重新拉取完成后恢复；本地文件可能被上游覆盖。\n\n是否现在修复？",
-                "从上游重新拉取");
-            if (repair)
-            {
-                await _context.RecoverClientAsync();
-            }
-        }
-
         if (string.IsNullOrWhiteSpace(_context.State.ClientPath))
         {
             NavView.SelectedItem = null;
@@ -77,13 +70,8 @@ public sealed partial class MainWindow : Window
         {
             await PromptPlayerNameAsync();
         }
-    }
-
-    private static bool IsValidVersion(string version)
-    {
-        return !string.IsNullOrWhiteSpace(version) &&
-               version.Length == 40 &&
-               version.All(c => Uri.IsHexDigit(c));
+        if (ContentFrame.Content is OverviewPage home) home.WelcomeToday();
+        await _context.CheckReleaseAsync();
     }
 
     private async Task ShowFirstRunSetupAsync()
@@ -190,6 +178,15 @@ public sealed partial class MainWindow : Window
         _context.AddLog("首次配置已保存：" + ConfigStore.ConfigFile);
     }
 
+    internal Grid HomeOverlay => RootGrid;
+
+    private void HomePane()
+    {
+        bool compact = RootGrid.ActualWidth is > 0 and < 1200;
+        NavView.PaneDisplayMode = compact ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = !compact;
+    }
+
     private void ForceHome()
     {
         if (NavView.MenuItems.Count == 0) return;
@@ -215,12 +212,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
     private void ResizeAndCenter(int width, int height)
     {
         try
         {
-            AppWindow.Resize(new SizeInt32(width, height));
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            var scale = Math.Max(1, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d);
+            width = Math.Min((int)(width * scale), area.WorkArea.Width - 32);
+            height = Math.Min((int)(height * scale), area.WorkArea.Height - 32);
+            AppWindow.Resize(new SizeInt32(width, height));
             AppWindow.Move(new PointInt32(
                 area.WorkArea.X + (area.WorkArea.Width - width) / 2,
                 area.WorkArea.Y + (area.WorkArea.Height - height) / 2));
@@ -250,6 +253,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private HistoryEntry? _restore;
+    private string? _versionPath;
+
+    internal void ShowVersions(string path)
+    {
+        _versionPath = path;
+        try { Navigate("history"); }
+        finally { _versionPath = null; }
+    }
+    private readonly List<Page> _updatePages = [];
+
+    internal void PreviewRestore(HistoryEntry entry)
+    {
+        _restore = entry;
+        try { Navigate("client"); }
+        finally { _restore = null; }
+    }
+
     private void NavigateTag(string tag)
     {
         if (string.Equals(_currentTag, tag, StringComparison.OrdinalIgnoreCase) &&
@@ -260,23 +281,52 @@ public sealed partial class MainWindow : Window
         _currentTag = tag;
         var pageType = tag switch
         {
+            "client" => typeof(ClientPage),
+            "history" => typeof(HistoryPage),
             "launch" => typeof(LaunchPage),
             "install" => typeof(InstallPage),
             "tools" => typeof(ToolsPage),
             "about" => typeof(AboutPage),
             _ => typeof(OverviewPage),
         };
-        ContentFrame.Navigate(pageType);
+        // Keep the list wide enough for the item, state and actions at desktop scaling.
+        var updates = tag is "client" or "history";
+        if (!updates) ResetUpdatePages();
+        NavView.PaneDisplayMode = updates ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = !updates;
+        if (tag == "home") HomePane();
+        ContentFrame.Navigate(pageType, tag == "client" ? _restore : tag == "history" ? (_homeBackup ? (object)true : _versionPath) : null);
+        if (updates && ContentFrame.Content is Page current && !_updatePages.Contains(current))
+        {
+            _updatePages.Add(current);
+        }
     }
+
+    internal void CreateHomeBackup()
+    {
+        _homeBackup = true;
+        try { Navigate("history"); }
+        finally { _homeBackup = false; }
+    }
+    private bool _homeBackup;
 
     public void ShowHome()
     {
         Navigate("home");
     }
 
+    private void ResetUpdatePages()
+    {
+        foreach (var page in _updatePages) page.NavigationCacheMode = NavigationCacheMode.Disabled;
+        _updatePages.Clear();
+    }
+
     public void ShowInstall()
     {
+        ResetUpdatePages();
         NavView.SelectedItem = null;
+        NavView.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
+        NavView.IsPaneOpen = true;
         _currentTag = "";
         ContentFrame.Navigate(typeof(InstallPage));
     }
@@ -288,13 +338,25 @@ public sealed partial class MainWindow : Window
         GlobalInfo.IsOpen = true;
     }
 
+    private void ProfileSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var compact = e.NewSize.Width < 110;
+        CompactPlayer.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        PlayerCard.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void UpdateChrome()
     {
         PanePlayerName.Text = string.IsNullOrWhiteSpace(_context.State.PlayerName)
             ? "未设置"
             : _context.State.PlayerName;
         PaneVersion.Text = AppInfo.Version;
-        if (_context.State.Busy)
+        CompactPlayer.DisplayName = _context.State.PlayerName;
+        ToolTipService.SetToolTip(CompactPlayer, PanePlayerName.Text);
+        var updates = _currentTag is "client" or "history";
+        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+            item.IsEnabled = !_context.State.Busy || !updates || item.Tag as string == _currentTag;
+        if (_context.State.Busy && !updates)
         {
             GlobalInfo.Severity = InfoBarSeverity.Informational;
             GlobalInfo.Message = $"{_context.State.Phase} · {_context.State.Progress}%";

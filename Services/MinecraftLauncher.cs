@@ -48,7 +48,8 @@ public static class MinecraftLauncher
         var json = Path.Combine(clientPath, "SweetPotatoClient.json");
         if (!File.Exists(json))
         {
-            json = Directory.EnumerateFiles(clientPath, "*.json").FirstOrDefault() ?? "";
+            json = Directory.EnumerateFiles(clientPath, "*.json").FirstOrDefault(path =>
+                !Path.GetFileName(path).Equals(HomeServer.ConfigName, StringComparison.OrdinalIgnoreCase)) ?? "";
         }
         if (string.IsNullOrWhiteSpace(json) || !File.Exists(json)) return null;
         try
@@ -106,7 +107,7 @@ public static class MinecraftLauncher
         string playerName,
         int memoryMb,
         Action<string> log,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? server = null)
     {
         if (!File.Exists(version.JsonPath)) throw new FileNotFoundException("找不到版本 JSON", version.JsonPath);
         var java = string.IsNullOrWhiteSpace(version.JavaPath) ? FindJava(version.Directory, version.Root) : version.JavaPath;
@@ -215,6 +216,13 @@ public static class MinecraftLauncher
         if (!args.Contains("--versionType")) { args.Add("--versionType"); args.Add(versionType); }
         if (!args.Contains("--assetsDir")) { args.Add("--assetsDir"); args.Add(assetsDir); }
         if (!args.Contains("--assetIndex")) { args.Add("--assetIndex"); args.Add(assetsIndex); }
+
+        if (server != null)
+        {
+            if (!HomeServer.Endpoint(server, out _, out _)) throw new ArgumentException("无效的服务器地址。");
+            args.Add("--quickPlayMultiplayer");
+            args.Add(server);
+        }
 
         var psi = new ProcessStartInfo
         {

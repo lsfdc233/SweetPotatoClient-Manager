@@ -18,10 +18,10 @@
     <LangVersion>latest</LangVersion>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>SweetPotatoClient-Manager</AssemblyName>
-    <Version>0.2.5</Version>
-    <FileVersion>0.2.5.0</FileVersion>
-    <AssemblyVersion>0.2.5.0</AssemblyVersion>
-    <InformationalVersion>v0.2.5-02500</InformationalVersion>
+    <Version>0.3.0</Version>
+    <FileVersion>0.3.0.0</FileVersion>
+    <AssemblyVersion>0.3.0.0</AssemblyVersion>
+    <InformationalVersion>v0.3.0-03016</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="1.8.251216001" />
@@ -36,6 +36,7 @@
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="Assets/Home*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="icon.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -43,6 +44,7 @@
   <ItemGroup>
     <Content Remove="dist\**" />
     <None Remove="dist\**" />
+    <Compile Remove="Tests\**" />
     <Compile Remove="dist\**" />
     <EmbeddedResource Remove="dist\**" />
     <Content Remove="signing\**" />

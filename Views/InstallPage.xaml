@@ -41,11 +41,11 @@
                     <TextBlock x:Name="CurrentVersionText" Text="-" FontSize="11"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="检查更新" Click="CheckUpdateClicked"/>
-                        <Button Content="更新当前客户端" Click="UpdateClicked"/>
+                        <Button Content="打开更新和下载" Click="CheckUpdateClicked"/>
                     </StackPanel>
                 </StackPanel>
-            </Border>            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+            </Border>
+            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
                      Title="Git 流式安装"
                      Message="Manager 通过内置 Git smart HTTP v2 fetch 拉取整合包，解析 pack 后写入 version.txt、.sweetpotato 清单，并保存客户端目录到 Config/config.yaml。"/>
             <Border Padding="14" CornerRadius="12"

@@ -11,11 +11,11 @@
 
 - 不调用 Git 可执行文件，不打包 Git/MinGit。
 - 客户端安装/更新使用内置的 **Git smart HTTP v2 fetch**（`Services/Git/`）。
-- 不创建 `.git` 对象库；只保留 `.sweetpotato/manifest.json` 与 `.sweetpotato/trees/*.tree`。
+- 不创建 `.git` 对象库。安装基线、按需更新状态和历史原件放在实例的 `.sweetpotato/` 下。
 - 不引入 Java/JRE/JDK、Gradle、Compose、Miuix、WebUI。
 - 不使用自解压启动器。
-- 客户端版本事实来源是 `version.txt`（40 位提交哈希）。
-- 客户端仓库通过 Git smart HTTP v2 + Forgejo compare API 访问。
+- 首次安装写入 `version.txt`。按需更新遵循[更新中心](update-center.md)的逐项记录和上次应用提交。
+- 通过 Git smart HTTP v2 读取目录树，按目标提交从 Forgejo 获取选中的内容并验证 Git Blob。
 
 可以保留的历史兼容代码：
 
@@ -202,7 +202,7 @@ if (!full.StartsWith(root + Path.DirectorySeparatorChar, ...))
 
 ### 4.7 UI 与启动器
 
-- 侧栏固定五页：首页 / 启动 / 安装 / 工具 / 关于。
+- 当前开发分支的侧栏依次为首页、更新和下载、历史与恢复、启动、安装、工具、关于。
 - 启动页只允许启动配置目录中的 SweetPotatoClient：
   - 目录必须含 `SweetPotatoClient.json` 或 `SweetPotatoClient.jar`。
   - 不得扫描 `versions/` 下其他实例。
@@ -210,7 +210,7 @@ if (!full.StartsWith(root + Path.DirectorySeparatorChar, ...))
 - 启动必须由用户显式点击“启动游戏”；不得自动启动。
 - 启动页是 WinUI 重新设计，不复制 PCL-CE 的 Avalonia UI。
 - 首次启动设置必须提供“开发人员模式”复选框，并写入 `config.yaml`。
-- 安装页负责安装整合包、检查/更新当前客户端。
+- 安装页负责安装整合包。历史与恢复页管理实例记录、备份和恢复目标。更新和下载页统一负责重新比对、选择、确认和执行。
 - 关于页为 PCL-CE 风格，但使用 WinUI 控件与侧栏布局。
 
 ### 4.8 仓库与更新源

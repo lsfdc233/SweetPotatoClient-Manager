@@ -4,14 +4,16 @@ using Microsoft.UI.Xaml;
 
 namespace SweetPotatoManager.Services;
 
-public sealed class ManagerContext
+public sealed partial class ManagerContext
 {
     private readonly DispatcherQueue _dispatcher;
     private readonly ClientService _clientService = new();
 
     public ManagerState State { get; } = new();
+    public Process? Game { get; private set; }
+    public bool StartingGame { get; private set; }
     public string? AvatarPath { get; private set; }
-    public UpdatePreview? LastPreview { get; private set; }
+
 
     public ManagerContext(DispatcherQueue dispatcher)
     {
@@ -47,7 +49,7 @@ public sealed class ManagerContext
         }
         State.ClientPath = client ?? "";
 
-        await LoadAvatarAsync();
+        _ = LoadAvatarAsync();
         await RefreshClientAsync();
         AddLog("配置文件：" + ConfigStore.ConfigFile);
         AddLog("客户端：" + (string.IsNullOrWhiteSpace(client) ? "未找到" : client));
@@ -59,7 +61,9 @@ public sealed class ManagerContext
 
     public async Task LoadAvatarAsync()
     {
-        var path = await PlayerService.LoadAvatarAsync(State.PlayerName);
+        var name = State.PlayerName;
+        var path = await PlayerService.LoadAvatarAsync(name);
+        if (State.PlayerName != name) return;
         AvatarPath = path ?? PlayerService.FallbackAvatar();
         StateChanged?.Invoke();
     }
@@ -86,7 +90,7 @@ public sealed class ManagerContext
                     Exists = snapshot.Exists,
                     LocalVersion = snapshot.LocalVersion,
                     LatestVersion = previous.LatestVersion,
-                    Behind = previous.Behind,
+                    Pending = previous.Pending,
                     PclExists = snapshot.PclExists,
                     PclReadOnly = snapshot.PclReadOnly,
                     Error = snapshot.Error,
@@ -102,62 +106,31 @@ public sealed class ManagerContext
         }
     }
 
-    public async Task<UpdatePreview> CheckClientAsync()
+    public void PublishClientStatus(string path, string applied, string latest, int pending)
     {
-        var path = State.ClientPath;
-        if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("没有客户端");
-        State.Busy = true;
-        State.Phase = "检查客户端更新";
-        State.Progress = 5;
-        try
+        if (State.ClientPath != path) return;
+        State.Client = new ClientSnapshot
         {
-            var preview = await _clientService.PreviewAsync(path);
-            LastPreview = preview;
-            State.Client = new ClientSnapshot
-            {
-                Path = path,
-                Exists = true,
-                LocalVersion = preview.LocalVersion,
-                LatestVersion = preview.LatestVersion,
-                Behind = preview.Behind,
-                PclExists = State.Client.PclExists,
-                PclReadOnly = State.Client.PclReadOnly,
-                Error = preview.Error,
-            };
-            AddLog($"检查更新：本地 {preview.LocalVersion[..Math.Min(8, preview.LocalVersion.Length)]}，最新 {preview.LatestVersion[..Math.Min(8, preview.LatestVersion.Length)]}，落后 {preview.Behind} 个提交");
-            return preview;
-        }
-        finally
-        {
-            State.Busy = false;
-            State.Progress = 0;
-            State.Phase = "就绪";
-        }
+            Path = path, Exists = true, LocalVersion = applied, LatestVersion = latest,
+            Pending = pending, PclExists = State.Client.PclExists, PclReadOnly = State.Client.PclReadOnly
+        };
     }
 
-    public async Task<bool> UpdateClientAsync(UpdatePreview preview)
+    public async Task CheckReleaseAsync()
     {
         var path = State.ClientPath;
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        State.Busy = true;
-        State.Progress = 0;
-        State.Phase = "更新客户端";
-        NotificationService.Show("开始更新客户端", $"准备更新 {preview.Behind} 个提交");
-        var ok = false;
+        if (!State.Client.Exists || string.IsNullOrWhiteSpace(path)) return;
+        var previous = State.Client;
         try
         {
-            ok = await _clientService.UpdateAsync(path, preview, AddLog, Progress);
-            await RefreshClientAsync();
-            if (ok) NotificationService.UpdateCompleted("客户端", $"已更新到 {preview.LatestVersion[..Math.Min(8, preview.LatestVersion.Length)]}");
-            else NotificationService.UpdateFailed("客户端", "更新未完成，请查看运行日志。");
-            return ok;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var latest = await new RepositoryService().LatestAsync(timeout.Token);
+            if (State.Client != previous || State.ClientPath != path || State.Busy) return;
+            PublishClientStatus(path, previous.LocalVersion, latest, previous.Pending);
+            if (!latest.Equals(previous.LocalVersion, StringComparison.OrdinalIgnoreCase))
+                NotificationService.Show("整合包有新发布", $"目标 {latest[..8]}，打开「更新和下载」查看文件差异。");
         }
-        finally
-        {
-            State.Busy = false;
-            State.Progress = ok ? 100 : 0;
-            State.Phase = ok ? "更新完成" : "更新失败";
-        }
+        catch (Exception ex) { AddLog("检查上游版本失败 " + ex.Message); }
     }
 
     public void Progress(int value, string phase)
@@ -279,31 +252,6 @@ public sealed class ManagerContext
             await RefreshClientAsync();
         }
         return ok;
-    }
-
-    public async Task<bool> RecoverClientAsync()
-    {
-        var path = State.ClientPath;
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        State.Busy = true;
-        State.Phase = "重新拉取客户端";
-        State.Progress = 0;
-        var ok = false;
-        try
-        {
-            NotificationService.Show("开始重新拉取客户端", "version.txt 无效，正在从上游恢复");
-            ok = await _clientService.RecoverAsync(path, AddLog, Progress);
-            await RefreshClientAsync();
-            if (ok) NotificationService.UpdateCompleted("客户端恢复", "已重新拉取并写入 version.txt");
-            else NotificationService.UpdateFailed("客户端恢复", "重新拉取失败，请查看运行日志。");
-            return ok;
-        }
-        finally
-        {
-            State.Busy = false;
-            State.Progress = ok ? 100 : 0;
-            State.Phase = ok ? "恢复完成" : "恢复失败";
-        }
     }
 
     public async Task<bool> SavePlayerAsync(string name)
