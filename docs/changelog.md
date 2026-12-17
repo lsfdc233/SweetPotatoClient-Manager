@@ -1,11 +1,11 @@
-# 更新日志（v0.0.8-00802 → v0.2.6-02501-preview.1）
+# 更新日志（v0.0.8-00802 → v0.3.0-03016）
 
 > 当前版本文档。`≤ v0.0.7-00731` 的旧 Java 更新器日志见
 > [old-version/changelog.md](old-version/changelog.md)。
 
-## v0.2.6-02501-preview.1 · Windows x64 便携预览版
+## v0.3.0-03016 · Windows x64 便携预览版
 
-基于开发分支 `review/incremental-update` 的 `0e62cd3`，发布标签为 `v0.2.6-02501-preview.1`。
+基于开发分支 `review/incremental-update` 的 `0e62cd3`，发布标签为 `v0.3.0-03016`。
 
 - 按本地与上游内容哈希列出 Mod 差异，可分别选择新增和禁用。玩家自装的 Mod 默认保留。版本说明引用仓库提交原文。
 - 在「历史与恢复」查看运行记录、备份配置和预览恢复。完整切换后复用已有组合，部分恢复按实际结果记录。
