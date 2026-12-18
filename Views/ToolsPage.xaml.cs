@@ -27,9 +27,7 @@ public sealed partial class ToolsPage : Page
     {
         var config = ConfigStore.Current;
         DeveloperBox.IsChecked = config.DeveloperMode;
-        DeveloperHint.Text = config.DeveloperMode
-            ? "已启用：配置写入 Config/config.yaml，详细日志已开启。"
-            : "未启用：普通用户模式。";
+        DeveloperHint.Text = config.DeveloperMode ? "已启用" : "未启用";
         var client = _context.State.Client;
         PclText.Text = string.IsNullOrWhiteSpace(client.Path)
             ? "没有客户端。"
@@ -57,9 +55,7 @@ public sealed partial class ToolsPage : Page
     {
         var enabled = DeveloperBox.IsChecked == true;
         ConfigStore.Update(c => c.DeveloperMode = enabled);
-        DeveloperHint.Text = enabled
-            ? "已启用：配置写入 Config/config.yaml，详细日志已开启。"
-            : "未启用：普通用户模式。";
+        DeveloperHint.Text = enabled ? "已启用" : "未启用";
     }
 
     private void UnlockClicked(object sender, RoutedEventArgs e) => _context.TogglePcl(false);
@@ -93,9 +89,7 @@ public sealed partial class ToolsPage : Page
         {
             var embedded = EmbeddedScaleService.Available;
             ProxyStateText.Text = embedded ? "内嵌轻量客户端" : "缺少内嵌客户端";
-            ProxyDetailText.Text = embedded
-                ? "未检测到可用的系统 Tailscale；开启时将启动 Manager 内嵌的 tsnet 用户态客户端（无需安装、无需管理员）。"
-                : "未检测到系统 Tailscale，且安装目录缺少 Assets/spcm-tsnet.exe。请重新安装完整 Manager。";
+            ProxyDetailText.Text = embedded ? "使用内嵌 tsnet 客户端" : "缺少内嵌客户端 Assets/spcm-tsnet.exe";
             ProxyHeroText.Text = embedded ? "内嵌轻量 tsnet · 无需安装 Tailscale" : "缺少内嵌轻量客户端";
             ProxyEnableButton.Content = "开启内嵌客户端代理";
             ProxyEnableButton.IsEnabled = embedded && !_proxyBusy;
@@ -106,8 +100,8 @@ public sealed partial class ToolsPage : Page
         if (status.Connected)
         {
             ProxyStateText.Text = config.ProxyEnabled ? "已开启" : "已连接";
-            ProxyDetailText.Text = $"本机：{status.HostName} · {status.FirstAddress}" +
-                                   (sameServer ? " · 已连接目标 Headscale" : " · 当前控制服务器不是目标 Headscale");
+            ProxyDetailText.Text = $"{status.HostName} · {status.FirstAddress}" +
+                                   (sameServer ? " · 已连接" : " · 控制服务器不匹配");
             ProxyHeroText.Text = $"Tailscale {status.Version} · {status.BackendState}" +
                                  (sameServer ? " · Headscale 已连接" : "");
             ProxyEnableButton.Content = sameServer ? "重新检查并开启代理" : "切换到目标 Headscale";
@@ -116,7 +110,7 @@ public sealed partial class ToolsPage : Page
             return;
         }
         ProxyStateText.Text = string.IsNullOrWhiteSpace(status.BackendState) ? "未连接" : status.BackendState;
-        ProxyDetailText.Text = $"当前尚未连接到 Headscale。控制服务器：{(string.IsNullOrWhiteSpace(status.ControlUrl) ? "未设置" : status.ControlUrl)}";
+        ProxyDetailText.Text = string.IsNullOrWhiteSpace(status.ControlUrl) ? "未连接" : status.ControlUrl;
         ProxyHeroText.Text = $"Tailscale {status.Version} · 当前未连接";
         ProxyEnableButton.Content = "开启客户端代理";
         ProxyEnableButton.IsEnabled = !_proxyBusy;

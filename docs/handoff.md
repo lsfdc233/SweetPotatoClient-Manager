@@ -21,8 +21,8 @@
   - 测试节点/用户、AuthMe 账号、MySQL 测试日志、内嵌状态已清理。
   - `dotnet build` 通过，`Tests/Updates.Tests.csproj` 全部通过。
 - 构建产物：
-  - `神秘红薯管理器 v0.3.2-03233.exe`：67.32 MB，SHA-256 `a4100f2ba6b693e1bd83b70531af03ed5f20637489b1d813ee2f17b1d70a8eb2`
-  - `dist/SweetPotatoClient-Manager-v0.3.2-03233.zip`：96.82 MB，SHA-256 `42b2a72fe5d0af02a88b9ae40d8884ab37a4846fe81d4e4bf13c2adf35167ee5`
+  - `神秘红薯管理器 v0.3.2-03233.exe`：67.31 MB，SHA-256 `22a7088ccd0fe7b09212ea065a6f69b9a8f364b9323d01d0e8e1b4cf3ec05de3`
+  - `dist/SweetPotatoClient-Manager-v0.3.2-03233.zip`：96.82 MB，SHA-256 `82c93bd10006f59b0c35b2b55c4075e5d8651e52327c166cc55fb5a86b52e26d`
   - 应用目录 537 文件，含 helper 与许可；安装包/应用签名 Valid。
 
 ## 2. 服务端插件

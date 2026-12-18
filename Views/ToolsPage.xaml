@@ -69,7 +69,7 @@
                             <ColumnDefinition Width="280"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="8">
-                            <TextBlock x:Name="ProxyDetailText" Text="正在检测本机 Tailscale 客户端与 Headscale 连接。"
+                            <TextBlock x:Name="ProxyDetailText" Text="检查中…"
                                        FontSize="14" TextWrapping="Wrap"/>
                             <TextBlock x:Name="ProxyLoginText" Text="Headscale：https://ily.lsfstudio.top:10226"
                                        FontSize="12" TextWrapping="Wrap"
@@ -83,7 +83,7 @@
                                     <TextBlock Text="开启客户端代理"/>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="ProxyDisableButton" Content="关闭并恢复 DNS"
+                            <Button x:Name="ProxyDisableButton" Content="关闭代理"
                                     HorizontalAlignment="Stretch" Click="ProxyDisableClicked"/>
                             <Button x:Name="ProxyInstallButton" Content="安装官方 Tailscale（可选）"
                                     HorizontalAlignment="Stretch" Click="ProxyInstallClicked"
@@ -106,9 +106,6 @@
                             <FontIcon Glyph="&#xE943;" FontSize="16"/>
                             <TextBlock Text="开发人员模式" FontSize="16" FontWeight="SemiBold"/>
                         </StackPanel>
-                        <TextBlock Text="写入 Config/config.yaml，保留调试入口和详细日志。"
-                                   FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <CheckBox x:Name="DeveloperBox" Content="启用开发人员模式" Click="DeveloperChanged"/>
                         <TextBlock x:Name="DeveloperHint" Text="-" FontSize="12"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
