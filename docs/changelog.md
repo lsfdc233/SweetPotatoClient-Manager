@@ -3,6 +3,31 @@
 > 当前版本文档。`≤ v0.0.7-00731` 的旧 Java 更新器日志见
 > [old-version/changelog.md](old-version/changelog.md)。
 
+## v0.3.1-03118 · 客户端代理与四页 UI 重构
+
+- 启动、安装、工具、关于四页按首页视觉体系重构：深色 Hero、图片背景、卡片、图标、12/14/16 字号层级和 WinUI 主题资源。
+- 工具页新增“客户端代理”：
+  - 调用本机官方 Tailscale CLI，不内置/不打包/不分发 Tailscale。
+  - 使用 `tailscale login --login-server=https://ily.lsfstudio.top:10226` 获取 `hskey-authreq-...`。
+  - 玩家名 + Cookie 上报 Bukkit；插件验证 Cookie 后通过 SSH 到 Headscale 主机创建用户并注册设备。
+  - 注册完成后 Manager 再次校验 `tailscale status`，确认目标 Headscale 已连接。
+  - 在本机 hosts 写入 `ce.lsfstudio.top → 100.64.0.1` 标记块；非管理员通过 UAC 助手写入。
+- 服务端插件：
+  - 新增 `POST /api/v1/proxy/register`。
+  - 新增 `HeadscaleBridge`：SSH 使用插件数据目录中的受限权限密钥，调用 `headscale users list/create` 与 `headscale auth register`。
+  - 登录服务器使用 TrustAsia 签发的 `ce.lsfstudio.top` 正式证书；旧自签证书保留为兼容备份。
+  - 公网 TLS 端点 `ce.lsfstudio.top:25555`。
+- 版本：`v0.3.1-03118`；便携版与安装包 `神秘红薯管理器 v0.3.1-03118.exe`。
+
+## v0.3.0-03016 之后的服务器登录接入（历史）
+
+- Manager 首次启动改为两步弹窗：第一步设置整合包路径与 Git 仓库地址；第二步设置玩家名、服务器地址、TLS、开发人员模式。
+- 配置新增 `serverAddress`、`serverTls`、`serverCookie`、`serverCookieExpiresAt`、`deviceId`、`serverCertificateSha256`；`repository` 改为实际 Git 地址并参与 Git 更新。
+- 每次启动向 `https://ce.lsfstudio.top:25555` 上报玩家、UTC 时间与设备信息；支持 AuthMe 登录、未注册引导注册、7 天 Cookie、Cookie 过期重登录。
+- 关于页可修改服务器地址/TLS 并保存，地址变更会清除旧 Cookie。
+- 服务端新增 Bukkit 插件 `SweetPotatoManagerBridge`：TLS 0.0.0.0:25555、AuthMe 反射调用、MySQL 日志、Cookie 会话，以及 `online-mode=true/false` 适配。
+- 新增文档 [server-auth.md](server-auth.md) 与服务端插件 README。
+
 ## v0.3.0-03016 · Windows x64 便携预览版
 
 基于开发分支 `review/incremental-update` 的 `0e62cd3`，发布标签为 `v0.3.0-03016`。

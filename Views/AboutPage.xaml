@@ -5,37 +5,58 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     NavigationCacheMode="Required">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="26,20,26,34" Spacing="16" MaxWidth="980" HorizontalAlignment="Left">
-            <Border Padding="26" CornerRadius="20">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#FF0B1220" Offset="0"/>
-                        <GradientStop Color="#FF1D4ED8" Offset="0.65"/>
-                        <GradientStop Color="#FF7C3AED" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="84"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <Border Width="72" Height="72" CornerRadius="18" Background="#33FFFFFF">
-                        <Image Source="ms-appx:///icon.ico" Stretch="UniformToFill"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Spacing="4">
-                        <TextBlock Text="SweetPotatoClient Manager" FontSize="27" FontWeight="SemiBold" Foreground="White"/>
-                        <TextBlock x:Name="TaglineText" Text="Windows 原生 · WinUI 3 · Git 流式更新"
-                                   FontSize="12" Foreground="#DDE7FF"/>
-                        <TextBlock x:Name="VersionText" Text="v0.2.5-02500" FontSize="12" Foreground="#BFDBFE"/>
+        <StackPanel Padding="24,16,24,32" Spacing="12" MaxWidth="1360">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="关于" Style="{StaticResource ListPageTitle}" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Style="{ThemeResource SubtleButtonStyle}" Click="OpenLicenseClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="15"/>
+                        <TextBlock Text="查看许可证"/>
                     </StackPanel>
-                    <Button Grid.Column="2" Content="检查更新" VerticalAlignment="Center"
-                            Click="CheckUpdateClicked"/>
+                </Button>
+            </Grid>
+
+            <Border CornerRadius="16" Background="#193F71" RequestedTheme="Dark">
+                <Grid>
+                    <Rectangle IsHitTestVisible="False">
+                        <Rectangle.Fill>
+                            <ImageBrush ImageSource="ms-appx:///Assets/HomeLandscape.png" Stretch="UniformToFill"/>
+                        </Rectangle.Fill>
+                    </Rectangle>
+                    <Rectangle IsHitTestVisible="False" Fill="#900B1B36"/>
+                    <Grid Padding="24,20" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="64" Height="64" CornerRadius="16" Background="#33FFFFFF">
+                            <Image Source="ms-appx:///icon.ico" Stretch="UniformToFill"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                            <TextBlock Text="SweetPotatoClient Manager" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
+                            <TextBlock x:Name="TaglineText" Text="Windows 原生 · WinUI 3 · Git 流式更新"
+                                       FontSize="13" Foreground="#EAF2FF"/>
+                            <TextBlock x:Name="VersionText" Text="v0.3.1-03118" FontSize="12" Foreground="#BFDBFE"/>
+                        </StackPanel>
+                        <Button Grid.Column="2" Background="White" Foreground="#103B78" RequestedTheme="Light"
+                                FontWeight="SemiBold" VerticalAlignment="Center" Click="CheckUpdateClicked">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE72A;" FontSize="14"/>
+                                <TextBlock Text="检查更新"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
                 </Grid>
             </Border>
 
-            <Grid ColumnSpacing="14">
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
@@ -43,10 +64,12 @@
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                     <StackPanel Spacing="8">
-                        <TextBlock Text="项目" FontSize="18" FontWeight="SemiBold"/>
-                        <TextBlock Text="Windows 原生 SweetPotatoClient 管理器，负责整合包安装、Git 流式更新、启动游戏和工具维护。"
-                                   TextWrapping="Wrap" FontSize="12"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE80F;" FontSize="16"/>
+                            <TextBlock Text="项目" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock Text="Windows 原生 SweetPotatoClient 管理器：安装、按需更新、历史恢复、启动与客户端代理。"
+                                   TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <Button Content="主仓库 · GitHub" HorizontalAlignment="Stretch" Click="OpenMainRepoClicked"/>
                         <Button Content="备用仓库 · Forgejo" HorizontalAlignment="Stretch" Click="OpenBackupRepoClicked"/>
                         <Button Content="国内加速 · gh-proxy" HorizontalAlignment="Stretch" Click="OpenProxyClicked"/>
@@ -56,30 +79,83 @@
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                     <StackPanel Spacing="8">
-                        <TextBlock Text="贡献者" FontSize="18" FontWeight="SemiBold"/>
-                        <TextBlock Text="LiSFeDCo_ · 项目发起与维护" FontSize="12"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE716;" FontSize="16"/>
+                            <TextBlock Text="贡献者" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock Text="LiSFeDCo_ · 项目发起与维护" FontSize="13"/>
                         <TextBlock Text="PCL-CE / PCL Community · 启动逻辑与交互参考" FontSize="12"
                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Text="GitHub 主仓库是贡献与更新的第一来源；Forgejo 为备用。" FontSize="11"
-                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                        <TextBlock Text="GitHub 主仓库是贡献与更新的第一来源；Forgejo 为备用。"
+                                   FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                         <Button Content="查看贡献指南" HorizontalAlignment="Stretch" Click="OpenContributingClicked"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Padding="18" CornerRadius="14"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE946;" FontSize="16"/>
+                            <TextBlock Text="版本信息" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock x:Name="BuildInfoText" Text="-" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="UpdateInfoText" Text="尚未检查 Manager Release。" FontSize="12"
+                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                        <Button Content="检查 Manager 更新" HorizontalAlignment="Left" Click="CheckUpdateClicked"/>
                     </StackPanel>
                 </Border>
             </Grid>
 
+            <Border Padding="20" CornerRadius="14"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE774;" FontSize="16"/>
+                        <TextBlock Text="SweetPotato 登录服务器" FontSize="16" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <TextBlock Text="启动时向服务器上报玩家、设备和时间；AuthMe 登录后的 Cookie 有效期 7 天。修改地址会清除旧 Cookie。"
+                               FontSize="12" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="服务器地址（host:port）" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                            <TextBox x:Name="ServerAddressBox" PlaceholderText="ce.lsfstudio.top:25555"
+                                     TextChanged="ServerSettingsChanged"/>
+                            <CheckBox x:Name="ServerTlsBox" Content="开启 TLS（HTTPS / SSL 握手）"
+                                      Click="ServerSettingsChanged"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock x:Name="ServerUrlText" FontSize="14" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="ServerCookieText" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                            <Button HorizontalAlignment="Left" Click="SaveServerClicked"
+                                    Style="{StaticResource AccentButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                    <TextBlock Text="保存并重新连接"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
             <Border Padding="18" CornerRadius="14"
                     Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="版本信息" FontSize="18" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="BuildInfoText" Text="-" FontSize="11" TextWrapping="Wrap"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <TextBlock x:Name="UpdateInfoText" Text="尚未检查 Manager Release。" FontSize="11"
-                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="检查 Manager 更新" Click="CheckUpdateClicked"/>
-                        <Button Content="打开许可证" Click="OpenLicenseClicked"/>
-                    </StackPanel>
+                <StackPanel Spacing="6">
+                    <TextBlock Text="客户端代理" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock Text="客户端代理使用本机官方 Tailscale 客户端接入 Headscale，Manager 不内置、不打包、不分发 Tailscale 二进制。开关、状态和 DNS 覆盖在「工具」页设置。"
+                               TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
             </Border>
         </StackPanel>

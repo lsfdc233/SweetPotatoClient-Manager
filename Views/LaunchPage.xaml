@@ -5,121 +5,148 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     NavigationCacheMode="Required">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="26,20,26,32" Spacing="16">
-            <Grid>
-                <StackPanel Spacing="4">
-                    <TextBlock Text="启动游戏" FontSize="32" FontWeight="SemiBold"/>
-                    <TextBlock Text="仅启动当前配置的 SweetPotatoClient 整合包；检查 Java 与参数后启动"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                </StackPanel>
-                <Button HorizontalAlignment="Right" VerticalAlignment="Top"
-                        Content="打开客户端目录" Click="OpenFolderClicked"/>
+        <StackPanel Padding="24,16,24,32" Spacing="12" MaxWidth="1360">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="启动" Style="{StaticResource ListPageTitle}" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Click="OpenFolderClicked" Style="{ThemeResource SubtleButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
+                        <TextBlock Text="打开客户端目录"/>
+                    </StackPanel>
+                </Button>
             </Grid>
 
-            <Grid ColumnSpacing="16">
+            <Border CornerRadius="16" Background="#193F71" RequestedTheme="Dark">
+                <Grid>
+                    <Rectangle IsHitTestVisible="False">
+                        <Rectangle.Fill>
+                            <ImageBrush ImageSource="ms-appx:///Assets/HomeLandscape.png" Stretch="UniformToFill"/>
+                        </Rectangle.Fill>
+                    </Rectangle>
+                    <Rectangle IsHitTestVisible="False" Fill="#8F061836"/>
+                    <Grid Padding="24,20" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border Width="52" Height="52" CornerRadius="12" BorderBrush="#C0FFFFFF" BorderThickness="2">
+                                    <Image x:Name="PlayerAvatar" Stretch="UniformToFill"/>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="SelectedVersionText" Text="未选择实例" FontSize="24"
+                                               FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="VersionTypeText" Text="读取实例中…" FontSize="13" Foreground="#F4F8FF"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+                                <TextBlock x:Name="PlayerText" Text="玩家：-" Foreground="#EAF2FF" FontSize="13"/>
+                                <TextBlock Text="·" Foreground="#EAF2FF" FontSize="13"/>
+                                <TextBlock x:Name="MemoryText" Text="内存：4096 MB" Foreground="#EAF2FF" FontSize="13"/>
+                            </StackPanel>
+                            <TextBlock Text="只启动当前配置的 SweetPotatoClient 整合包，不扫描其他 Minecraft 实例。"
+                                       Foreground="#DCE9FF" FontSize="12" TextWrapping="Wrap"/>
+                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0" VerticalAlignment="Center">
+                                <Button x:Name="LaunchButton" Background="White" Foreground="#103B78"
+                                        RequestedTheme="Light" FontWeight="SemiBold" MinHeight="42" MinWidth="144"
+                                        Click="LaunchClicked">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE768;" FontSize="16"/>
+                                        <TextBlock Text="启动游戏"/>
+                                    </StackPanel>
+                                </Button>
+                                <ProgressRing x:Name="LaunchProgress" Width="22" Height="22"
+                                              IsActive="False" Visibility="Collapsed" Foreground="White"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <Border Grid.Column="1" Width="260" Padding="16,14" CornerRadius="12"
+                                Background="#D109214A" BorderBrush="#45FFFFFF" BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="当前整合包" Foreground="#BFDBFE" FontSize="12"/>
+                                <TextBlock x:Name="ClientNameText" Text="未找到 SweetPotatoClient" Foreground="White"
+                                           FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="ClientIdText" Text="-" Foreground="#DCE9FF" FontSize="12"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <InfoBar x:Name="LaunchInfo" IsClosable="True" IsOpen="False" Severity="Informational"/>
+
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="300"/>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Padding="16" CornerRadius="16"
+                <Border Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="当前整合包" FontSize="18" FontWeight="SemiBold"/>
-                        <TextBlock Text="只识别配置目录中的 SweetPotatoClient，不扫描其他实例"
-                                   FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="ClientNameText" Text="未找到 SweetPotatoClient"
-                                   FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="ClientIdText" Text="-" FontSize="12"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-                        <Button Content="刷新状态" HorizontalAlignment="Stretch" Click="RefreshClicked"/>                        <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
+                                <TextBlock Text="实例与 Java" FontSize="16" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <Button Content="刷新实例" HorizontalAlignment="Right" Style="{ThemeResource SubtleButtonStyle}"
+                                    Click="RefreshClicked"/>
+                        </Grid>
                         <TextBlock Text="Java" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <TextBlock x:Name="JavaText" Text="-" FontSize="11" TextWrapping="Wrap"
+                        <TextBlock x:Name="JavaText" Text="-" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <TextBlock Text="游戏目录" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <TextBlock x:Name="GameDirText" Text="-" FontSize="11" TextWrapping="Wrap"
+                        <TextBlock x:Name="GameDirText" Text="-" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
                 </Border>
-
-                <StackPanel Grid.Column="1" Spacing="16">
-                    <Border CornerRadius="18" Padding="22">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#FF1E3A8A" Offset="0"/>
-                                <GradientStop Color="#FF2563EB" Offset="0.6"/>
-                                <GradientStop Color="#FF7C3AED" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <Grid>
+                <Border Grid.Column="1" Padding="20" CornerRadius="14"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE713;" FontSize="16"/>
+                            <TextBlock Text="玩家与内存" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="150"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="6">
-                                <TextBlock x:Name="SelectedVersionText" Text="未选择实例"
-                                           FontSize="24" FontWeight="SemiBold" Foreground="White"/>
-                                <TextBlock x:Name="VersionTypeText" Text="选择左侧实例"
-                                           FontSize="12" Foreground="#DDE7FF"/>
-                                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                                    <TextBlock x:Name="PlayerText" Text="玩家：-" Foreground="#DDE7FF" FontSize="12"/>
-                                    <TextBlock Text="·" Foreground="#DDE7FF"/>
-                                    <TextBlock x:Name="MemoryText" Text="内存：4096 MB" Foreground="#DDE7FF" FontSize="12"/>
-                                </StackPanel>
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="玩家名" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                <TextBox x:Name="PlayerBox" PlaceholderText="Minecraft 玩家名" MaxLength="32"/>
                             </StackPanel>
-                            <Border Grid.Column="1" Width="74" Height="74" CornerRadius="18"
-                                    Background="#33FFFFFF">
-                                <Image x:Name="PlayerAvatar" Stretch="UniformToFill"/>
-                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="5">
+                                <TextBlock Text="最大内存 (MB)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                <NumberBox x:Name="MemoryBox" Minimum="512" Maximum="65536"
+                                           SmallChange="512" LargeChange="2048" Value="4096"/>
+                            </StackPanel>
                         </Grid>
-                    </Border>
-
-                    <Border Padding="18" CornerRadius="14"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="启动设置" FontSize="18" FontWeight="SemiBold"/>
-                            <Grid ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="150"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="5">
-                                    <TextBlock Text="玩家名" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                    <TextBox x:Name="PlayerBox" PlaceholderText="Minecraft 玩家名" MaxLength="32"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Spacing="5">
-                                    <TextBlock Text="最大内存 (MB)" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                    <NumberBox x:Name="MemoryBox" Minimum="512" Maximum="65536"
-                                               SmallChange="512" LargeChange="2048" Value="4096"/>
-                                </StackPanel>
-                            </Grid>
-                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
-                                <Button x:Name="LaunchButton" Content="启动游戏"
-                                        Style="{StaticResource AccentButtonStyle}" MinWidth="180"
-                                        Click="LaunchClicked"/>
-                                <Button Content="保存玩家名" Click="SavePlayerClicked"/>
-                                <ProgressRing x:Name="LaunchProgress" Width="22" Height="22"
-                                              IsActive="False" Visibility="Collapsed"/>
-                            </StackPanel>
-                            <InfoBar x:Name="LaunchInfo" IsClosable="True" IsOpen="False"
-                                     Severity="Informational"/>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Padding="16" CornerRadius="14"
-                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="启动日志" FontSize="14" FontWeight="SemiBold"/>
-                            <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
-                                     TextWrapping="Wrap" FontFamily="Cascadia Mono" FontSize="11"
-                                     MinHeight="110" MaxHeight="220" Text="等待启动..."/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                        <Button Content="保存玩家名" HorizontalAlignment="Left" Click="SavePlayerClicked"/>
+                    </StackPanel>
+                </Border>
             </Grid>
+
+            <Border Padding="20" CornerRadius="14"
+                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE9D9;" FontSize="16"/>
+                        <TextBlock Text="启动日志" FontSize="16" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
+                             TextWrapping="Wrap" FontFamily="Cascadia Mono" FontSize="12"
+                             MinHeight="150" MaxHeight="260" Text="等待启动..."/>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>

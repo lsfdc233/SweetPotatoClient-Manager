@@ -10,11 +10,22 @@ public sealed class AppConfig
 {
     public string PlayerName { get; set; } = "";
     public string ClientPath { get; set; } = "";
-    public string Repository { get; set; } = AppInfo.ClientRepositoryApi;
+    public string Repository { get; set; } = AppInfo.ClientRepositoryGit;
     public string Branch { get; set; } = "main";
     public bool DeveloperMode { get; set; }
     public string LaunchVersion { get; set; } = "";
     public int MemoryMb { get; set; } = 4096;
+    public string ServerAddress { get; set; } = AppInfo.ServerAddress;
+    public bool ServerTls { get; set; } = true;
+    public string ServerCookie { get; set; } = "";
+    public string ServerCookieExpiresAt { get; set; } = "";
+    public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
+    public string ServerCertificateSha256 { get; set; } = AppInfo.ServerCertificateSha256;
+    public string ProxyLoginServer { get; set; } = AppInfo.ProxyLoginServer;
+    public bool ProxyEnabled { get; set; }
+    public bool ProxyAutoDns { get; set; } = true;
+    public string ProxyDnsHost { get; set; } = AppInfo.ProxyDnsHost;
+    public string ProxyDnsIp { get; set; } = AppInfo.ProxyDnsIp;
 }
 
 public static class ConfigStore
@@ -106,6 +117,7 @@ public static class ConfigStore
         lock (Sync)
         {
             if (_config == null) return;
+            AppInfo.ActiveClientRepository = _config.Repository;
             Directory.CreateDirectory(ConfigDirectory);
             var yaml = new SerializerBuilder()
                 .WithNamingConvention(CamelCaseNamingConvention.Instance)
@@ -126,6 +138,7 @@ public static class ConfigStore
         lock (Sync)
         {
             update(Current);
+            AppInfo.ActiveClientRepository = Current.Repository;
             Save();
         }
     }
@@ -143,6 +156,7 @@ public static class ConfigStore
                     .Build()
                     .Deserialize<AppConfig>(File.ReadAllText(ConfigFile)) ?? new AppConfig();
                 Normalize(yaml);
+                AppInfo.ActiveClientRepository = yaml.Repository;
                 return yaml;
             }
         }
@@ -157,8 +171,16 @@ public static class ConfigStore
         {
             PlayerName = legacyPlayer,
             ClientPath = legacyClient,
-            Repository = AppInfo.ClientRepositoryApi,
+            Repository = AppInfo.ClientRepositoryGit,
             Branch = "main",
+            ServerAddress = AppInfo.ServerAddress,
+            ServerTls = true,
+            DeviceId = Guid.NewGuid().ToString("N"),
+            ServerCertificateSha256 = AppInfo.ServerCertificateSha256,
+            ProxyLoginServer = AppInfo.ProxyLoginServer,
+            ProxyAutoDns = true,
+            ProxyDnsHost = AppInfo.ProxyDnsHost,
+            ProxyDnsIp = AppInfo.ProxyDnsIp,
         };
 
         if (!string.IsNullOrWhiteSpace(config.ClientPath))
@@ -177,12 +199,24 @@ public static class ConfigStore
 
     private static void Normalize(AppConfig config)
     {
-        if (string.IsNullOrWhiteSpace(config.Repository)) config.Repository = AppInfo.ClientRepositoryApi;
+        config.Repository = AppInfo.NormalizeClientRepository(config.Repository);
+        AppInfo.ActiveClientRepository = config.Repository;
         if (string.IsNullOrWhiteSpace(config.Branch)) config.Branch = "main";
         config.PlayerName = config.PlayerName?.Trim() ?? "";
         config.ClientPath = config.ClientPath?.Trim() ?? "";
         config.LaunchVersion = config.LaunchVersion?.Trim() ?? "";
         if (config.MemoryMb < 512) config.MemoryMb = 4096;
+        if (string.IsNullOrWhiteSpace(config.ServerAddress)) config.ServerAddress = AppInfo.ServerAddress;
+        else config.ServerAddress = config.ServerAddress.Trim();
+        if (string.IsNullOrWhiteSpace(config.ServerCertificateSha256))
+            config.ServerCertificateSha256 = AppInfo.ServerCertificateSha256;
+        if (string.IsNullOrWhiteSpace(config.DeviceId)) config.DeviceId = Guid.NewGuid().ToString("N");
+        config.ServerCookie = config.ServerCookie?.Trim() ?? "";
+        config.ServerCookieExpiresAt = config.ServerCookieExpiresAt?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(config.ProxyLoginServer)) config.ProxyLoginServer = AppInfo.ProxyLoginServer;
+        else config.ProxyLoginServer = config.ProxyLoginServer.Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(config.ProxyDnsHost)) config.ProxyDnsHost = AppInfo.ProxyDnsHost;
+        if (string.IsNullOrWhiteSpace(config.ProxyDnsIp)) config.ProxyDnsIp = AppInfo.ProxyDnsIp;
     }
 }
 

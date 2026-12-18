@@ -26,7 +26,7 @@ public sealed class RepositoryService : IUpdateSource, IReleaseNotes
         var compare = UpdateStore.IsOid(from) && !target.Equals(from, StringComparison.OrdinalIgnoreCase);
         var path = compare ? $"compare/{from}...{target}" : $"git/commits/{target}";
         using var doc = JsonDocument.Parse(await Http.GetByteArrayAsync(
-            $"{AppInfo.ClientRepositoryApi}/{path}", timeout.Token));
+            $"{AppInfo.ClientRepositoryApiFor(AppInfo.ActiveClientRepository)}/{path}", timeout.Token));
         var json = doc.RootElement;
         if (!compare) return GitNote.Read(json) is { } note ? [note] : [];
         return json.GetProperty("commits").EnumerateArray().Reverse().Select(GitNote.Read).OfType<GitNote>().ToArray();
@@ -34,7 +34,7 @@ public sealed class RepositoryService : IUpdateSource, IReleaseNotes
 
     public async Task<Dictionary<string, Artifact>> TreeAsync(string commit, CancellationToken ct)
     {
-        var client = new GitSmartHttpClient(AppInfo.ClientRepositoryGit);
+        var client = new GitSmartHttpClient(AppInfo.ActiveClientRepository);
         await client.DiscoverAsync(ct);
         if (!client.SupportsFilter)
             throw new IOException("上游未提供 Git 目录树过滤能力，已停止本次检查以避免全量下载。");
@@ -80,7 +80,7 @@ public sealed class RepositoryService : IUpdateSource, IReleaseNotes
         try
         {
             using var json = JsonDocument.Parse(await Http.GetByteArrayAsync(
-                $"{AppInfo.ClientRepositoryApi}/git/trees/{tree}?per_page=1000", timeout.Token));
+                $"{AppInfo.ClientRepositoryApiFor(AppInfo.ActiveClientRepository)}/git/trees/{tree}?per_page=1000", timeout.Token));
             foreach (var entry in json.RootElement.GetProperty("tree").EnumerateArray())
             {
                 var key = "mods/" + entry.GetProperty("path").GetString();
@@ -96,7 +96,7 @@ public sealed class RepositoryService : IUpdateSource, IReleaseNotes
         }
     }
 
-    public static string RawUrl(Artifact file) => $"{AppInfo.ClientRepositoryApi}/raw/" +
+    public static string RawUrl(Artifact file) => $"{AppInfo.ClientRepositoryApiFor(AppInfo.ActiveClientRepository)}/raw/" +
         string.Join("/", file.SourcePath.Split('/').Select(Uri.EscapeDataString)) + "?ref=" + file.Commit;
 
     public async Task DownloadAsync(Artifact file, string output, int attempt,

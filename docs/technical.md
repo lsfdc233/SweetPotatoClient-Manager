@@ -4,8 +4,8 @@
 
 历史时间线由 `UpdateEngine.Timeline` 读取当前实例，先归并运行与操作，再由 `HistoryTimeline.Filter` 筛选。组合按内容与受管基线复用，操作保留独立时间和来源。写入后核验结果随事务日志保存，`installed.json` 仍是提交标记。中断后可重放历史记录发布，浏览时间线不会自行执行恢复。
 
-> 适用：SweetPotatoClient-Manager `v0.2.5-02500`  
-> 代码基线：`main` @ `6e416f6`（v0.2.5-02500）；文档提交后 HEAD 会前进  
+> 适用：SweetPotatoClient-Manager `v0.3.1-03118`  
+> 代码基线：`main` + v0.3.1-03118；文档提交后 HEAD 会前进  
 > 旧版（≤ `v0.0.7-00731`）请看 [old-version/technical.md](old-version/technical.md)，不要混用。
 
 ## 1. 总体架构
@@ -174,12 +174,33 @@ MinecraftLauncher.GetClientVersion(ConfigStore.Current.ClientPath)
 ```yaml
 playerName: LiSFeDCo_
 clientPath: D:\minecraft\.minecraft\versions\SweetPotatoClient
-repository: https://git.lsfstudio.top:21619/api/v1/repos/LiSFeDCo/SweetPotatoClient
+repository: https://git.lsfstudio.top:21619/LiSFeDCo/SweetPotatoClient.git
 branch: main
 developerMode: false
 launchVersion: SweetPotatoClient
 memoryMb: 4096
+serverAddress: ce.lsfstudio.top:25555
+serverTls: true
+serverCookie: ""
+serverCookieExpiresAt: ""
+deviceId: "本地随机设备 ID"
+serverCertificateSha256: "CEFB9FAE45D8A534C8C3A1F100BFA2515F51AE95F78FC18BEE4A2A276A78825C"
+proxyLoginServer: https://ily.lsfstudio.top:10226
+proxyEnabled: false
+proxyAutoDns: true
+proxyDnsHost: ce.lsfstudio.top
+proxyDnsIp: 100.64.0.1
 ```
+
+`repository` 会传给 `GitStreamingService`；更新 API 地址由 `AppInfo.ClientRepositoryApiFor` 按 Git 地址推导。`serverTls` 决定生成 `https://` 还是 `http://`。
+
+首次启动分为“整合包与仓库”“玩家与服务器”两个 ContentDialog。每次 `MainWindow_Loaded` 完成初始化后调用 `EnsureServerSessionAsync`；服务器不可达只显示 InfoBar 警告，不阻断 Manager。`ServerLinkService` 负责 HTTPS/HTTP、证书指纹校验、Cookie 保存与重登录。协议、数据库表和插件部署见 [server-auth.md](server-auth.md)。
+
+### 4.1.1 客户端代理字段
+
+`proxyLoginServer` 默认 `https://ily.lsfstudio.top:10226`。Manager 在工具页通过本机官方 `tailscale.exe` 发起登录，解析 `hskey-authreq-...` 后上报 `/api/v1/proxy/register`；Bukkit 插件验证 Cookie 后通过 SSH 执行 Headscale CLI 创建/查找用户并注册设备。连接确认后通过带标记块的 hosts 写入 `ce.lsfstudio.top → 100.64.0.1`。Manager 不内置、不打包 Tailscale；hosts 写入在非管理员时通过 UAC 助手。详见 [client-proxy.md](client-proxy.md)。
+
+页面重构：启动、安装、工具、关于统一采用首页的深色图片 Hero、卡片、图标、12/14/16 字号层级与 WinUI 主题资源；工具页增加客户端代理卡片。
 
 旧 `SweetPotatoClient_*` 环境变量只用于迁移读取，迁移后删除，不再写入。
 

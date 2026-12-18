@@ -2,15 +2,17 @@
 
 本目录是 **SweetPotatoClient-Manager**（WinUI 3 / C# 原生管理器）的当前技术文档、更新日志和开发规则。
 
-> 当前版本：`v0.2.5-02500`  
-> 代码基线：`main` @ `6e416f6`（v0.2.5-02500；文档提交后 HEAD 会前进）  
-> 最后整理：2026-12-09
+> 当前版本：`v0.3.1-03118`  
+> 代码基线：`main` + v0.3.1-03118（文档提交后 HEAD 会前进）
+> 最后整理：2026-12-18
 
 ## 1. 文档索引
 
 | 文档 | 内容 | 适合谁 |
 |---|---|---|
 | [technical.md](technical.md) | 架构、启动流程、配置、安装/更新/恢复、仓库 API、构建与安装包 | 接手开发、排查问题 |
+| [server-auth.md](server-auth.md) | SweetPotato 登录服务器：初始化、启动上报、AuthMe、Cookie、MySQL 与 TLS | 前后端联调、排障 |
+| [client-proxy.md](client-proxy.md) | 客户端代理：外部 Tailscale/Headscale 编排、SSH 注册、hosts 覆盖与安全边界 | 客户端/服务端联调 |
 | [changelog.md](changelog.md) | `v0.0.8-00802` → `v0.2.5-02500` 的逐版本变更 | 发布、回滚、追问题 |
 | [development-rules.md](development-rules.md) | 版本号、Tag、提交、源码约定、构建/签名、测试与文档规则 | 所有开发者 |
 | [handoff.md](handoff.md) | 当前部署、产物哈希、已验证事实、未完成事项 | 接手/新会话 |
@@ -167,6 +169,7 @@ Config\config.yaml
 | `Services/ClientService.cs` | 安装、增量更新、恢复、options/PCL |
 | `Services/MinecraftLauncher.cs` | 版本 JSON、libraries/assets、Java 参数与启动 |
 | `Services/ReleaseService.cs` | GitHub 主仓库、gh-proxy、Forgejo 备用检查/下载 |
+| `Services/ServerLinkService.cs` | 登录服务器 HTTPS/HTTP、TLS 指纹固定、上报与 Cookie |
 | `Services/RepositoryService.cs` | Forgejo/Gitea 仓库 API（预览/兼容） |
 | `Services/Git/GitSmartHttpClient.cs` | Git smart HTTP v2 发现、ls-refs、fetch |
 | `Services/Git/GitPackReader.cs` | pack、zlib、ofs/ref delta 解析 |

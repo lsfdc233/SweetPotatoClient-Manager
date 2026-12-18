@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
@@ -13,6 +15,8 @@ public sealed partial class ManagerContext
     public Process? Game { get; private set; }
     public bool StartingGame { get; private set; }
     public string? AvatarPath { get; private set; }
+    public ServerLinkService ServerLink { get; } = new();
+    public TailscaleService Tailscale { get; } = new();
 
 
     public ManagerContext(DispatcherQueue dispatcher)
@@ -258,7 +262,16 @@ public sealed partial class ManagerContext
     {
         try
         {
+            var previous = ConfigStore.Current.PlayerName;
             PlayerService.SavePlayerName(name);
+            if (!string.Equals(previous?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                ConfigStore.Update(c =>
+                {
+                    c.ServerCookie = "";
+                    c.ServerCookieExpiresAt = "";
+                });
+            }
             State.PlayerName = name.Trim();
             await LoadAvatarAsync();
             AddLog("玩家名已保存：" + State.PlayerName);
@@ -285,6 +298,73 @@ public sealed partial class ManagerContext
         {
             AddLog("修改 PCL 配置失败：" + e.Message);
         }
+    }
+
+    public string ServerDeviceJson()
+    {
+        var config = ConfigStore.Current;
+        if (string.IsNullOrWhiteSpace(config.DeviceId))
+        {
+            ConfigStore.Update(c => c.DeviceId = Guid.NewGuid().ToString("N"));
+            config = ConfigStore.Current;
+        }
+        return JsonSerializer.Serialize(new
+        {
+            deviceId = config.DeviceId,
+            machineName = Environment.MachineName,
+            os = RuntimeInformation.OSDescription,
+            osArchitecture = RuntimeInformation.OSArchitecture.ToString(),
+            processArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
+            appVersion = AppInfo.Version,
+            clientVersion = State.Client.LocalVersion ?? "",
+        });
+    }
+
+    public async Task<ServerLinkResult> ReportServerBootAsync()
+    {
+        var result = await ServerLink.BootReportAsync(ServerDeviceJson());
+        LogServerResult("启动上报", result);
+        return result;
+    }
+
+    public async Task<ServerLinkResult> LoginServerAsync(string password)
+    {
+        var result = await ServerLink.LoginAsync(password, ServerDeviceJson());
+        LogServerResult("AuthMe 登录", result);
+        return result;
+    }
+
+    public async Task<ServerLinkResult> RegisterServerAsync(string password, string confirm)
+    {
+        var result = await ServerLink.RegisterAsync(password, confirm, ServerDeviceJson());
+        LogServerResult("AuthMe 注册", result);
+        return result;
+    }
+
+    public async Task<ServerLinkResult> CheckServerSessionAsync()
+    {
+        var result = await ServerLink.SessionAsync(ServerDeviceJson());
+        LogServerResult("Cookie 校验", result);
+        return result;
+    }
+
+    public async Task<ServerLinkResult> RegisterProxyAsync(string authId)
+    {
+        var result = await ServerLink.RegisterProxyAsync(authId, ServerDeviceJson());
+        LogServerResult("客户端代理注册", result);
+        if (result.Ok && !string.IsNullOrWhiteSpace(result.UserName))
+            AddLog($"Headscale 用户：{result.UserName}" + (result.UserCreated ? "（新建）" : "（已存在）"));
+        return result;
+    }
+
+    private void LogServerResult(string action, ServerLinkResult result)
+    {
+        var detail = $"{action}：{result.Status}";
+        if (!string.IsNullOrWhiteSpace(result.Reason)) detail += " / " + result.Reason;
+        if (result.ReportNumber > 0) detail += $" / report={result.ReportNumber}";
+        if (result.LoginNumber > 0) detail += $" / login={result.LoginNumber}";
+        if (!string.IsNullOrWhiteSpace(result.Message) && result.Status is not "ok") detail += " / " + result.Message;
+        AddLog(detail);
     }
 
     public void OpenClientDirectory()

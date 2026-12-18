@@ -4,7 +4,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-> **[按需更新预览版 v0.3.0-03016](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.0-03016)** · 下载 Windows x64 便携 ZIP，完整解压至独立的可写目录，运行 `SweetPotatoClient-Manager.exe`。本预览版未签名。需要稳定版请前往 [正式发布页](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/latest)。
+> **[v0.3.1-03118](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.1-03118)** · 下载 Windows x64 便携 ZIP 或安装包；安装包输出为 `神秘红薯管理器 v0.3.1-03118.exe`。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
@@ -24,7 +24,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 | 历史与恢复 | 查看运行记录与 Mod 组合、创建配置备份、定位历史版本 |
 | 启动 | 只启动配置目录中的 SweetPotatoClient，不扫描其他 Minecraft 实例 |
 | 安装 | 安装整合包，选择现有实例，进入「更新和下载」 |
-| 工具 | 开发人员模式、PCL 配置、日志等占位工具 |
+| 工具 | 客户端代理（Tailscale/Headscale）、开发人员模式、PCL 配置、日志 |
 | 关于 | 版本、主/备仓库、贡献者、更新检查 |
 
 启动页是 WinUI 重新设计，不复用 PCL-CE 的 Avalonia 顶栏；只复用 Minecraft 启动参数逻辑。
@@ -132,6 +132,17 @@ GitHub 主仓库
 
 任一源失败自动尝试下一个；贡献者从 GitHub 主仓库拉取。
 
+## SweetPotato 登录与启动上报
+
+首次启动分两步设置：
+
+1. 整合包路径 + Git 仓库地址
+2. 玩家名 + 服务器地址（默认 `ce.lsfstudio.top:25555`，TLS 默认开启）+ 开发人员模式
+
+每次启动向服务器上报玩家名、时间与设备信息；AuthMe 登录成功后 Cookie 写入 `config.yaml`，有效期 7 天。Cookie 失效时自动弹出重新登录；未注册玩家提供引导注册流程。服务器地址和 TLS 可在“关于”页修改。
+
+详细协议与数据库见 [docs/server-auth.md](docs/server-auth.md)。
+
 ## 构建开发版
 
 在 Windows 上安装 .NET 10 SDK，切换到 `review/incremental-update` 分支后，在项目根目录运行以下命令。
@@ -162,7 +173,7 @@ dotnet run --project Tests/Updates.Tests.csproj
 输出示例：
 
 ```text
-神秘红薯管理器 v0.2.5-02500.exe
+神秘红薯管理器 v0.3.1-03118.exe
 ```
 
 安装包文件名由版本号动态生成。
@@ -171,6 +182,8 @@ dotnet run --project Tests/Updates.Tests.csproj
 
 - [更新中心行为与测试](docs/update-center.md)
 - [WinUI 交互与视觉规范](docs/DESIGN.md)
+- [服务器登录与 Cookie 协议](docs/server-auth.md)
+- [客户端代理（Tailscale / Headscale）](docs/client-proxy.md)
 - [docs/README.md](docs/README.md)
 - [docs/technical.md](docs/technical.md)
 - [docs/changelog.md](docs/changelog.md)

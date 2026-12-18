@@ -5,58 +5,166 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     NavigationCacheMode="Required">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="26,20,26,32" Spacing="16">
-            <StackPanel Spacing="4">
-                <TextBlock Text="工具" FontSize="32" FontWeight="SemiBold"/>
-                <TextBlock Text="开发与维护工具区，更多功能会在后续版本加入"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            </StackPanel>
+        <StackPanel Padding="24,16,24,32" Spacing="12" MaxWidth="1360">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="工具" Style="{StaticResource ListPageTitle}" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Click="RefreshClicked" Style="{ThemeResource SubtleButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE72C;" FontSize="15"/>
+                        <TextBlock Text="刷新状态"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
 
-            <Grid ColumnSpacing="14">
+            <Border CornerRadius="16" Background="#193F71" RequestedTheme="Dark">
+                <Grid>
+                    <Rectangle IsHitTestVisible="False">
+                        <Rectangle.Fill>
+                            <ImageBrush ImageSource="ms-appx:///Assets/HomeLandscape.png" Stretch="UniformToFill"/>
+                        </Rectangle.Fill>
+                    </Rectangle>
+                    <Rectangle IsHitTestVisible="False" Fill="#B0061836"/>
+                    <StackPanel Padding="24,20" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE774;" FontSize="20" Foreground="White"/>
+                            <TextBlock Text="客户端代理" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
+                        </StackPanel>
+                        <TextBlock Text="通过本机官方 Tailscale 客户端接入 Headscale；Manager 不内置、不打包 Tailscale。"
+                                   Foreground="#EAF2FF" FontSize="13" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="ProxyHeroText" Text="读取客户端状态…" Foreground="#BFDBFE"
+                                   FontSize="12"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <InfoBar x:Name="ToolsInfo" IsOpen="False" IsClosable="True"/>
+
+            <Border Padding="20" CornerRadius="14"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Border Width="40" Height="40" CornerRadius="10" Background="#1F3B82F6">
+                                <FontIcon Glyph="&#xE968;" FontSize="19" Foreground="#2563EB"/>
+                            </Border>
+                            <StackPanel>
+                                <TextBlock Text="客户端代理" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock Text="Tailscale / Headscale 外部客户端编排" FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <Border Grid.Column="1" Padding="10,5" CornerRadius="12" Background="#1F0F766E">
+                            <TextBlock x:Name="ProxyStateText" Text="检查中…" FontSize="12" FontWeight="SemiBold"/>
+                        </Border>
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="280"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="ProxyDetailText" Text="正在检测本机 Tailscale 客户端与 Headscale 连接。"
+                                       FontSize="14" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ProxyLoginText" Text="Headscale：https://ily.lsfstudio.top:10226"
+                                       FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="ProxyDnsText" Text="DNS 覆盖：ce.lsfstudio.top → 100.64.0.1"
+                                       FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Text="开启时会运行官方 tailscale login 获取 auth-id，经登录服务器核验 Cookie 后由 Bukkit 插件 SSH 到 Headscale 完成用户/设备注册；随后确认连接并写入 hosts。"
+                                       FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="ProxyEnableButton" HorizontalAlignment="Stretch"
+                                    Style="{StaticResource AccentButtonStyle}" Click="ProxyEnableClicked">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE768;" FontSize="14"/>
+                                    <TextBlock Text="开启客户端代理"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ProxyDisableButton" Content="关闭并恢复 DNS"
+                                    HorizontalAlignment="Stretch" Click="ProxyDisableClicked"/>
+                            <Button x:Name="ProxyInstallButton" Content="安装 Tailscale 客户端"
+                                    HorizontalAlignment="Stretch" Click="ProxyInstallClicked"
+                                    Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Border Padding="18" CornerRadius="14"
+                <Border Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="开发人员模式" FontSize="18" FontWeight="SemiBold"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE943;" FontSize="16"/>
+                            <TextBlock Text="开发人员模式" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
                         <TextBlock Text="写入 Config/config.yaml，保留调试入口和详细日志。"
-                                   FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                   FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <CheckBox x:Name="DeveloperBox" Content="启用开发人员模式" Click="DeveloperChanged"/>
-                        <TextBlock x:Name="DeveloperHint" Text="-" FontSize="11"
+                        <TextBlock x:Name="DeveloperHint" Text="-" FontSize="12"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Column="1" Padding="18" CornerRadius="14"
+                <Border Grid.Column="1" Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="PCL 配置" FontSize="18" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="PclText" Text="读取中..." FontSize="12"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE72E;" FontSize="16"/>
+                            <TextBlock Text="PCL 配置" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock x:Name="PclText" Text="读取中..." FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Content="解锁" Click="UnlockClicked"/>
                             <Button Content="回锁" Click="LockClicked"/>
+                            <Button Content="打开客户端目录" Click="OpenFolderClicked"/>
                         </StackPanel>
-                        <Button Content="打开客户端目录" HorizontalAlignment="Stretch" Click="OpenFolderClicked"/>
                     </StackPanel>
                 </Border>
             </Grid>
 
-            <Border Padding="18" CornerRadius="14"
+            <Border Padding="20" CornerRadius="14"
                     Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="运行日志（占位）" FontSize="18" FontWeight="SemiBold"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE9D9;" FontSize="16"/>
+                            <TextBlock Text="运行日志" FontSize="16" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="刷新日志" Style="{ThemeResource SubtleButtonStyle}"
+                                Click="RefreshLogClicked"/>
+                    </Grid>
                     <TextBlock Text="日志文件：%LOCALAPPDATA%\SweetPotatoClient-Manager\manager.log"
-                               FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                               FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                     <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
-                             TextWrapping="Wrap" FontFamily="Cascadia Mono" FontSize="11"
-                             MinHeight="220" MaxHeight="360"/>
-                    <Button Content="刷新日志" HorizontalAlignment="Left" Click="RefreshClicked"/>
+                             TextWrapping="Wrap" FontFamily="Cascadia Mono" FontSize="12"
+                             MinHeight="200" MaxHeight="340"/>
                 </StackPanel>
             </Border>
         </StackPanel>

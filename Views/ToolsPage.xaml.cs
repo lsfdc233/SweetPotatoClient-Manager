@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SweetPotatoManager.Services;
@@ -8,12 +9,18 @@ namespace SweetPotatoManager.Views;
 public sealed partial class ToolsPage : Page
 {
     private readonly ManagerContext _context;
+    private bool _proxyBusy;
+    private bool _proxyChecking;
 
     public ToolsPage()
     {
         InitializeComponent();
         _context = AppServices.RequireContext();
-        Loaded += (_, _) => RefreshPage();
+        Loaded += (_, _) =>
+        {
+            RefreshPage();
+            _ = RefreshProxyAsync();
+        };
     }
 
     private void RefreshPage()
@@ -57,7 +64,225 @@ public sealed partial class ToolsPage : Page
 
     private void UnlockClicked(object sender, RoutedEventArgs e) => _context.TogglePcl(false);
     private void LockClicked(object sender, RoutedEventArgs e) => _context.TogglePcl(true);
-    private void RefreshClicked(object sender, RoutedEventArgs e) => RefreshPage();
+    private void RefreshClicked(object sender, RoutedEventArgs e)
+    {
+        RefreshPage();
+        _ = RefreshProxyAsync();
+    }
+    private void RefreshLogClicked(object sender, RoutedEventArgs e) => RefreshLog();
+
+    private async Task RefreshProxyAsync()
+    {
+        if (_proxyChecking || _proxyBusy) return;
+        _proxyChecking = true;
+        try
+        {
+            var config = ConfigStore.Current;
+            ProxyLoginText.Text = "Headscale：" + config.ProxyLoginServer;
+            ProxyDnsText.Text = $"DNS 覆盖：{config.ProxyDnsHost} → {config.ProxyDnsIp}" +
+                                (HostsOverrideService.HasOverride(config.ProxyDnsHost) ? "（已写入）" : "（未写入）");
+            var status = await _context.Tailscale.GetStatusAsync();
+            ApplyProxyStatus(status);
+        }
+        finally { _proxyChecking = false; }
+    }
+
+    private void ApplyProxyStatus(TailscaleStatus status)
+    {
+        var config = ConfigStore.Current;
+        ProxyInstallButton.Visibility = status.Installed ? Visibility.Collapsed : Visibility.Visible;
+        if (!status.Installed)
+        {
+            ProxyStateText.Text = "未安装 Tailscale";
+            ProxyDetailText.Text = "未检测到官方 Tailscale 客户端。Manager 不内置客户端，请先安装 Tailscale（包含 tailscaled 服务），再刷新状态。";
+            ProxyHeroText.Text = "需要本机官方 Tailscale 客户端";
+            ProxyEnableButton.IsEnabled = false;
+            ProxyDisableButton.IsEnabled = false;
+            return;
+        }
+        if (!status.ServiceAvailable)
+        {
+            ProxyStateText.Text = "服务不可用";
+            ProxyDetailText.Text = string.IsNullOrWhiteSpace(status.Error)
+                ? "Tailscale 服务未运行，请先在系统服务中启动 Tailscale 服务。"
+                : status.Error;
+            ProxyHeroText.Text = "Tailscale 服务不可用";
+            ProxyEnableButton.IsEnabled = !_proxyBusy;
+            ProxyDisableButton.IsEnabled = !_proxyBusy;
+            return;
+        }
+        var sameServer = TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer);
+        if (status.Connected)
+        {
+            ProxyStateText.Text = config.ProxyEnabled ? "已开启" : "已连接";
+            ProxyDetailText.Text = $"本机：{status.HostName} · {status.FirstAddress}" +
+                                   (sameServer ? " · 已连接目标 Headscale" : " · 当前控制服务器不是目标 Headscale");
+            ProxyHeroText.Text = $"Tailscale {status.Version} · {status.BackendState}" +
+                                 (sameServer ? " · Headscale 已连接" : "");
+            ProxyEnableButton.Content = sameServer ? "重新检查并开启代理" : "切换到目标 Headscale";
+            ProxyEnableButton.IsEnabled = !_proxyBusy;
+            ProxyDisableButton.IsEnabled = !_proxyBusy;
+            return;
+        }
+        ProxyStateText.Text = string.IsNullOrWhiteSpace(status.BackendState) ? "未连接" : status.BackendState;
+        ProxyDetailText.Text = $"当前尚未连接到 Headscale。控制服务器：{(string.IsNullOrWhiteSpace(status.ControlUrl) ? "未设置" : status.ControlUrl)}";
+        ProxyHeroText.Text = $"Tailscale {status.Version} · 当前未连接";
+        ProxyEnableButton.Content = "开启客户端代理";
+        ProxyEnableButton.IsEnabled = !_proxyBusy;
+        ProxyDisableButton.IsEnabled = !_proxyBusy;
+    }
+
+    private void SetProxyInfo(InfoBarSeverity severity, string message)
+    {
+        ToolsInfo.Severity = severity;
+        ToolsInfo.Message = message;
+        ToolsInfo.IsOpen = true;
+    }
+
+    private async void ProxyEnableClicked(object sender, RoutedEventArgs e)
+    {
+        if (_proxyBusy) return;
+        _proxyBusy = true;
+        ProxyEnableButton.IsEnabled = false;
+        ProxyDisableButton.IsEnabled = false;
+        TailscaleLoginAttempt? attempt = null;
+        try
+        {
+            var config = ConfigStore.Current;
+            SetProxyInfo(InfoBarSeverity.Informational, "正在检查本机 Tailscale 客户端…");
+            var status = await _context.Tailscale.GetStatusAsync();
+            if (!status.Installed)
+            {
+                SetProxyInfo(InfoBarSeverity.Warning, "未检测到官方 Tailscale 客户端。请先安装 Tailscale；Manager 不内置也不分发 Tailscale。");
+                return;
+            }
+            if (!status.ServiceAvailable)
+            {
+                SetProxyInfo(InfoBarSeverity.Warning, status.Error.Length > 0 ? status.Error : "Tailscale 服务未运行。");
+                return;
+            }
+
+            if (!(status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer)))
+            {
+                SetProxyInfo(InfoBarSeverity.Informational, "正在通过官方 Tailscale 客户端发起 Headscale 登录…");
+                attempt = _context.Tailscale.StartLogin(config.ProxyLoginServer);
+                var authId = await attempt.WaitForAuthIdAsync(TimeSpan.FromSeconds(40));
+                if (string.IsNullOrWhiteSpace(authId))
+                {
+                    status = await _context.Tailscale.GetStatusAsync();
+                    if (!(status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer)))
+                    {
+                        var output = attempt.Output.Trim();
+                        if (output.Length > 600) output = output[^600..];
+                        SetProxyInfo(InfoBarSeverity.Error, "Tailscale 未返回注册 auth-id。" +
+                                                          (string.IsNullOrWhiteSpace(output) ? "" : " 输出：" + output));
+                        return;
+                    }
+                }
+                else
+                {
+                    SetProxyInfo(InfoBarSeverity.Informational, "已取得设备注册请求，正在由登录服务器核验 Cookie 并调用 Headscale…");
+                    var result = await _context.RegisterProxyAsync(authId);
+                    if (!result.Ok && (result.Status == "cookie_expired" || result.ReloginRequired))
+                    {
+                        SetProxyInfo(InfoBarSeverity.Warning, "登录 Cookie 已过期，正在重新登录后重试设备注册…");
+                        if (AppServices.MainWindow is MainWindow window) await window.ReconnectServerAsync();
+                        result = await _context.RegisterProxyAsync(authId);
+                    }
+                    if (!result.Ok)
+                    {
+                        SetProxyInfo(InfoBarSeverity.Error, "Headscale 注册失败：" +
+                                                             (string.IsNullOrWhiteSpace(result.Message) ? result.Reason : result.Message));
+                        return;
+                    }
+                    SetProxyInfo(InfoBarSeverity.Informational,
+                        $"Headscale 已注册用户 {result.UserName}" + (result.UserCreated ? "（新建）" : "（已存在）") + "，等待 Tailscale 连接完成…");
+                }
+            }
+
+            for (var i = 0; i < 45; i++)
+            {
+                status = await _context.Tailscale.GetStatusAsync();
+                if (status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer)) break;
+                await Task.Delay(1000);
+            }
+            if (!status.Connected)
+            {
+                SetProxyInfo(InfoBarSeverity.Warning, "Tailscale 尚未完成连接，请查看 Tailscale 窗口或稍后刷新状态。");
+                return;
+            }
+            if (!TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer))
+            {
+                SetProxyInfo(InfoBarSeverity.Warning, "Tailscale 已连接，但控制服务器不是 " + config.ProxyLoginServer + "。");
+                return;
+            }
+
+            if (config.ProxyAutoDns)
+            {
+                SetProxyInfo(InfoBarSeverity.Informational, "已连接到 Headscale，正在写入本机 hosts 覆盖（可能弹出 UAC）…");
+                var hosts = await HostsOverrideService.SetAsync(config.ProxyDnsHost, config.ProxyDnsIp, true);
+                if (!hosts.Applied)
+                {
+                    ConfigStore.Update(c => c.ProxyEnabled = true);
+                    SetProxyInfo(InfoBarSeverity.Warning, "Tailscale 已连接，但 DNS 覆盖失败：" + hosts.Message);
+                    RefreshPage();
+                    return;
+                }
+            }
+            ConfigStore.Update(c => c.ProxyEnabled = true);
+            var final = await _context.Tailscale.GetStatusAsync();
+            SetProxyInfo(InfoBarSeverity.Success,
+                $"客户端代理已开启：{final.HostName} · {final.FirstAddress} · {config.ProxyDnsHost} → {config.ProxyDnsIp}");
+            _context.AddLog($"客户端代理已开启：{final.HostName} / {final.FirstAddress} / Headscale={config.ProxyLoginServer}");
+        }
+        catch (Exception ex)
+        {
+            SetProxyInfo(InfoBarSeverity.Error, "客户端代理失败：" + ex.Message);
+            _context.AddLog("客户端代理失败：" + ex.Message);
+        }
+        finally
+        {
+            attempt?.Dispose();
+            _proxyBusy = false;
+            await RefreshProxyAsync();
+        }
+    }
+
+    private async void ProxyDisableClicked(object sender, RoutedEventArgs e)
+    {
+        if (_proxyBusy) return;
+        _proxyBusy = true;
+        try
+        {
+            var config = ConfigStore.Current;
+            var hosts = await HostsOverrideService.SetAsync(config.ProxyDnsHost, config.ProxyDnsIp, false);
+            ConfigStore.Update(c => c.ProxyEnabled = false);
+            SetProxyInfo(hosts.Applied ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
+                hosts.Applied ? "客户端代理已关闭，hosts 覆盖已移除。Tailscale 连接保持不变。" : hosts.Message);
+            _context.AddLog("客户端代理关闭：" + hosts.Message);
+        }
+        catch (Exception ex)
+        {
+            SetProxyInfo(InfoBarSeverity.Error, ex.Message);
+        }
+        finally
+        {
+            _proxyBusy = false;
+            await RefreshProxyAsync();
+        }
+    }
+
+    private void ProxyInstallClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(TailscaleService.DownloadUrl.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            SetProxyInfo(InfoBarSeverity.Warning, "无法打开 Tailscale 下载页：" + ex.Message);
+        }
+    }
 
     private void OpenFolderClicked(object sender, RoutedEventArgs e)
     {

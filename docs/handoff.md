@@ -1,113 +1,51 @@
 # 当前状态与交接
 
-> 功能版本：`v0.2.5-02500`  
-> 代码基线：`main` @ `6e416f6`，tag `v0.2.5-02500`  
+> 功能版本：`v0.3.1-03118`  
 > 项目路径：`D:\lsfdc\Projects\SweetPotatoClient-Manager`  
-> 整理时间：2026-12-10
+> 整理时间：2026-12-18
 
-## 1. 当前代码与产物
+## 1. v0.3.1-03118
 
-| 项目 | 状态 |
-|---|---|
-| 当前版本 | `v0.2.5-02500` |
-| 分支 | `main` |
-| UI | 五页：首页 / 启动 / 安装 / 工具 / 关于 |
-| 客户端启动 | 仅配置目录中的 SweetPotatoClient |
-| 客户端识别 | `SweetPotatoClient.json` / `SweetPotatoClient.jar` 标识文件 |
-| 安装/更新 | 内置 Git smart HTTP v2 fetch |
-| 开发人员模式 | 首次启动复选框，写入 config.yaml |
-| 应用目录 | 约 217.04 MB / 523 文件 |
-| 安装包 | `神秘红薯管理器 v0.2.5-02500.exe`，约 60.81 MB |
-| 安装包 SHA-256 | `01bf7e0072cf476ecaa7896d7c9495742aab61b926286f71ece13de748f043c5` |
-| 应用签名 | Valid |
-| 安装包签名 | Valid |
-| Manager 自更新 zip | `dist/SweetPotatoClient-Manager-v0.2.5-02500.zip`，约 87.69 MB |
-| 自更新 zip SHA-256 | `5c586fdafb1e368263c351f4a072677737202b8424fbdf54213b974e58f76274` |
-| 主仓库 | `https://github.com/lsfdc233/SweetPotatoClient-Manager` |
-| 备用仓库 | `https://git.lsfstudio.top:21619/LiSFeDCo/SweetPotatoClient-Updater` |
-| 国内加速 | `https://gh-proxy.com/` |
-| GitHub Release | `v0.2.5-02500`，含安装包/zip/sha256 |
-| Forgejo Release | `v0.2.5-02500`，含安装包/zip |
+- Manager 启动、安装、工具、关于四页按首页/`docs/DESIGN.md` 重构。
+- 工具页新增客户端代理（Tailscale/Headscale），Manager 只调用本机官方 Tailscale，不内置/不打包。
+- 首次启动仍为两阶段：整合包/仓库；玩家/服务器/TLS/开发人员模式。
+- 每次启动上报、AuthMe 登录/注册、Cookie 续期/过期重登录、MySQL 日志继续保留。
+- 关于页可修改登录服务器地址/TLS。
+- 服务端使用 TrustAsia 签发的 `ce.lsfstudio.top` 正式证书（插件 `spcm-tls.p12`；旧自签备份 `spcm-tls-selfsigned.bak`）。
+- 构建产物：
+  - `神秘红薯管理器 v0.3.1-03118.exe`：61.05 MB，SHA-256 `2046c5381362fb5d01f13a17804f29fba476dc90034be5719af9188b883f9082`
+  - `dist/SweetPotatoClient-Manager-v0.3.1-03118.zip`：87.98 MB，SHA-256 `123a6641b08b3eac6e8e425d22d5289c8adc5cfd40a7363090965b9ba665e4c7`
 
-> GitHub 原仓库若曾是 SHA-256 对象格式，无法接收本地 SHA-1 历史；已将空仓库改名为 `SweetPotatoClient-Manager-sha256-archive`，新建 SHA-1 主仓库并推送 main/tags。
+## 2. 服务端插件
 
-构建：
+- 源码：`D:\lsfdc\Services\神秘红薯服务器\spcm-bridge`
+- 部署：`plugins\SweetPotatoManagerBridge.jar`
+- 配置/运行时数据：`plugins\SweetPotatoManagerBridge\`
+- 监听 `0.0.0.0:25555`，TLS 使用 `spcm-tls.p12`。
+- MySQL：`sweetpotato_manager`，表 `spcm_players` / `spcm_player_logs` / `spcm_sessions`。
+- AuthMe `online-mode=false` 登录、注册；`online-mode=true` 直接签发 Cookie。
+- 代理接口 `POST /api/v1/proxy/register`：校验 Cookie，SSH 到 `81.70.182.215:213` 执行 Headscale CLI。
+- SSH 密钥源：`headscale_id_ed25519`，由插件在 SYSTEM 进程内复制为 `headscale_runtime_key` 并限制 ACL。
+- Headscale 已测试：创建用户 `SpcmProbe_` 与无效 auth-id 注册链路；测试用户/记录已清理。
 
-```powershell
-.\build-installer.ps1
-```
+## 3. 当前运行方式
 
-## 2. 当前部署位置
+- 服务器由 MCSManager 托管并自动重启，实例配置 `D:\lsfdc\Services\mcsmanager\daemon\data\InstanceConfig\106e22d11d174fcd908068ce3e4ae193.json`。
+- 当前实例 `startCommand` 使用 `./jdk-25.0.5.0.3/bin/java.exe`；为兼容已有防火墙规则，已复制一份 JDK 到同目录 `jdk-25\`。
+- 最新插件包含管理员命令：`spcmbridge firewall`（通过 RCON 执行可添加 TCP 25555 入站规则）。目标服务器当前可能仍有玩家在线，重启/执行前先 `list` 检查。
+- 重启：通过 RCON `stop` 后 MCSManager 会自动以当前实例命令重新启动；启动约 3–4 分钟。
+- 公网端点：`https://ce.lsfstudio.top:25555/api/v1/health`。本机/证书链测试正常；发布前如仍不通先执行插件 firewall 命令并确认路由器 TCP 25555 转发。
 
-当前便携 Manager 已部署 `0.2.5`：
+## 4. 已发现并修复
 
-```text
-D:\minecraft\.minecraft\versions\SweetPotatoClient\Manager
-```
+- `mods/tacz-neoforge-1.21.1-1.2.0-hotfix.jar` 是 Git LFS pointer，已用同 SHA-256 的 `.jar.disabled` 原件恢复。
+- 旧自签证书已替换为正式证书；Manager 证书校验支持系统信任链和旧自签指纹兜底。
+- `ServerLinkService` 上报/登录/代理注册均保留 Cookie 失效重登录逻辑。
 
-并保留：
+## 5. 待办/注意
 
-```text
-Manager\Config\config.yaml
-```
-
-快捷方式：
-
-```text
-D:\minecraft\.minecraft\versions\SweetPotatoClient\SweetPotatoClient-Manager.lnk
-```
-
-## 3. 当前客户端状态
-
-```text
-客户端根：D:\minecraft\.minecraft\versions\SweetPotatoClient
-version.txt：ce095560b2916a0886198d17342ea24a41591ebd
-标识：SweetPotatoClient.json / SweetPotatoClient.jar
-.git：不存在
-.sweetpotato：不存在（真实客户端尚未执行 Git 快照更新）
-PCL config.v1.yml：当前状态需在工具页确认
-```
-
-**不要自动启动该客户端**：启动真实客户端会造成卡顿。启动页只在用户显式点击时启动；测试时禁止点击“启动游戏”。
-
-Manager 不再识别 `versions/` 中的其他实例，启动页也只显示当前配置的 SweetPotatoClient。
-
-## 4. 已验证事实
-
-1. 五页侧栏、首页、启动页、安装页、工具页、关于页均可编译/显示。
-2. 启动页只显示 SweetPotatoClient，不再列其他 versions。
-3. 启动参数解析能进入 Minecraft/NeoForge 启动流程（测试时曾启动，按要求已停止，不再自动启动）。
-4. 首次启动设置含开发人员模式复选框，写入 config.yaml。
-5. GitHub main/tags 已推送；GitHub Release v0.2.5-02500 已上传 4 个资产。
-6. Forgejo Release v0.2.5-02500 已上传安装包/zip。
-7. 安装包文件名动态生成并在本机安装测试通过。
-8. Git 流式安装/更新、thin/校验/tree-only 基线为上一版本已验证，当前保留。
-
-## 5. 未完成/待办
-
-1. `C:\Program Files\神秘红薯管理器` 旧安装需要管理员运行新版本化安装包覆盖。
-2. 真实客户端尚未执行 Git `.sweetpotato` 更新；首次可能回退完整快照。
-3. GitHub 空 SHA-256 归档仓库 `SweetPotatoClient-Manager-sha256-archive` 未删除（token 缺 delete_repo 权限）。
-4. 启动页未实现 Microsoft/第三方登录、PCL 高级资源管理；当前离线玩家启动。
-5. 自签名证书其他电脑默认不受信任。
-6. 只实现 fetch；push/merge/rebase/完整历史是明确非目标。
-
-## 6. 文档位置
-
-```text
-docs/
-├─ README.md
-├─ technical.md
-├─ changelog.md
-├─ development-rules.md
-├─ handoff.md
-└─ old-version/
-```
-
-## 7. 下次会话建议
-
-1. 读本文件确认部署/仓库状态。
-2. 读 `docs/technical.md` 的 UI、启动器、客户端识别、远程源章节。
-3. 遵守 `docs/development-rules.md` 的五页 UI/标识文件/双仓库规则。
-4. **不要自动启动 SweetPotatoClient**。
-5. 不要提交 `signing/`、`dist/`、版本化安装包、`PCL-CE/`、`git/`。
+1. 确认公网 `ce.lsfstudio.top:25555` 可达（若不通：路由器 TCP 25555 转发 + `spcmbridge firewall`/管理员防火墙规则）。
+2. 服务器无人时可执行正式重启，确保加载最新插件 jar。
+3. Manager 便携版已构建；发布后推送 main、tag `v0.3.1-03118` 并上传 Release/便携 ZIP/安装包。
+4. 客户端代理依赖本机官方 Tailscale；hosts 写入需要 UAC。当前机器已连接 `https://ily.lsfstudio.top:10226`，IP `100.64.0.1`。
+5. 登录测试账号和代理测试用户已清理；不要提交 `signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。

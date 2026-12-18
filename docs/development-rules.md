@@ -239,6 +239,27 @@ https://gh-proxy.com/
 - 发布时需同时推送 `main` 和 tag 到 `origin`（Forgejo）与 `gh`（GitHub）。
 - Manager 自更新 Release 必须上传目录 zip；安装包文件名应包含版本。
 
+### 4.9 SweetPotato 登录服务器
+
+- 首次启动必须是两步：整合包/仓库，玩家/服务器/TLS/开发人员模式。
+- 默认服务器 `ce.lsfstudio.top:25555`，默认 TLS 开启；`https://` 或 `http://` 由 `serverTls` 决定。
+- `boot=true` 的启动上报、登录、注册不受 Cookie 强制校验；`session` 等后续通信必须同时上报玩家名和 Cookie。
+- Cookie 有效期 7 天；服务端返回 `cookie_expired` 时客户端必须清理并重新登录。
+- 密码只在弹窗中存在并用于本次请求，不得写入配置或日志；服务端日志只保存随机盐 + SHA-256。
+- `online-mode=false` 时必须通过 AuthMe；`online-mode=true` 时跳过密码、直接签发 Cookie。
+- 关于页的服务器设置修改必须写入 `config.yaml`；地址/TLS/玩家名改变必须清除旧 Cookie。
+- 服务端插件与数据库实现位于 `D:\lsfdc\Services\神秘红薯服务器\spcm-bridge`，协议见 `docs/server-auth.md`。
+
+### 4.10 客户端代理（Tailscale / Headscale）
+
+- Manager **不得**把 Tailscale 二进制打进安装包/便携版或复制到自身目录；只调用本机官方 `C:\Program Files\Tailscale\tailscale.exe`。
+- 工具页负责外部客户端状态检测、`tailscale login`、auth-id 上报、连接确认、hosts 标记块覆盖。
+- `auth-id` 上报必须验证登录 Cookie；Cookie 过期时先重新登录再重试注册。
+- Headscale 操作只能由 Bukkit 插件通过 SSH + `headscale` CLI 执行；不得在 Manager 中保存 Headscale root 私钥。
+- 关闭代理只移除 Manager 的 hosts 标记块，不默认执行 `tailscale down`，避免误断用户其他网络。
+- hosts 修改必须保留其他内容并备份；非管理员通过显式 UAC 助手，不静默提权。
+- 服务端 `proxy` 配置与 Headscale 密钥仅保存在服务器插件目录，不提交到公开仓库。
+
 ## 5. 构建与安装包
 
 ### 5.1 环境

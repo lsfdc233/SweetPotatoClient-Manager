@@ -71,21 +71,25 @@ public sealed partial class MainWindow : Window
             await PromptPlayerNameAsync();
         }
         if (ContentFrame.Content is OverviewPage home) home.WelcomeToday();
+        if (!string.IsNullOrWhiteSpace(ConfigStore.Current.PlayerName))
+        {
+            await EnsureServerSessionAsync();
+        }
         await _context.CheckReleaseAsync();
     }
 
     private async Task ShowFirstRunSetupAsync()
     {
-        var playerBox = new TextBox
-        {
-            Text = _context.State.PlayerName,
-            PlaceholderText = "Minecraft 玩家名，例如 Notch",
-            MaxLength = 32,
-        };
+        var config = ConfigStore.Current;
         var pathBox = new TextBox
         {
-            Text = _context.State.ClientPath,
+            Text = config.ClientPath,
             PlaceholderText = @"例如 D:\minecraft\.minecraft\versions\SweetPotatoClient",
+        };
+        var repositoryBox = new TextBox
+        {
+            Text = AppInfo.NormalizeClientRepository(config.Repository),
+            PlaceholderText = AppInfo.ClientRepositoryGit,
         };
         var errorText = new TextBlock
         {
@@ -100,7 +104,6 @@ public sealed partial class MainWindow : Window
             var folder = await UiHelpers.PickFolderAsync();
             if (!string.IsNullOrWhiteSpace(folder)) pathBox.Text = folder;
         };
-
         var pathRow = new Grid { ColumnSpacing = 8 };
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -108,67 +111,148 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(browse, 1);
         pathRow.Children.Add(browse);
 
-        var panel = new StackPanel { Spacing = 10, MinWidth = 460 };
-        panel.Children.Add(new TextBlock
+        var firstPanel = new StackPanel { Spacing = 10, MinWidth = 500 };
+        firstPanel.Children.Add(new TextBlock
         {
-            Text = "首次启动需要保存玩家名和客户端位置。",
+            Text = "第一步：设置整合包路径和 Git 仓库地址。",
             TextWrapping = TextWrapping.Wrap,
         });
-        panel.Children.Add(new TextBlock
+        firstPanel.Children.Add(FieldLabel("整合包路径"));
+        firstPanel.Children.Add(pathRow);
+        firstPanel.Children.Add(FieldLabel("Git 仓库地址"));
+        firstPanel.Children.Add(repositoryBox);
+        firstPanel.Children.Add(new TextBlock
         {
-            Text = "玩家名",
-            FontSize = 12,
+            Text = "默认使用 Forgejo 的 SweetPotatoClient Git 地址；可改为镜像或自建仓库。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 100, 116, 139)),
         });
-        panel.Children.Add(playerBox);
-        panel.Children.Add(new TextBlock
+        firstPanel.Children.Add(errorText);
+
+        var first = new ContentDialog
         {
-            Text = "客户端目录",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 100, 116, 139)),
+            Title = "首次启动 · 整合包与仓库",
+            Content = firstPanel,
+            PrimaryButtonText = "下一步",
+            CloseButtonText = "稍后",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+        };
+        if (await first.ShowAsync() != ContentDialogResult.Primary)
+        {
+            ConfigStore.MarkConfigured();
+            return;
+        }
+
+        var client = pathBox.Text.Trim();
+        var repository = repositoryBox.Text.Trim();
+        if (!repository.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !repository.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            !Uri.TryCreate(repository, UriKind.Absolute, out var repoUri) ||
+            string.IsNullOrWhiteSpace(repoUri.Host))
+        {
+            errorText.Text = "Git 仓库地址必须是有效的 http(s) 地址。";
+            errorText.Visibility = Visibility.Visible;
+            await UiHelpers.ShowAsync(RootGrid.XamlRoot, "仓库地址无效", errorText.Text);
+            return;
+        }
+        repository = AppInfo.NormalizeClientRepository(repository);
+        ConfigStore.Update(c =>
+        {
+            c.ClientPath = client;
+            c.Repository = repository;
         });
-        panel.Children.Add(pathRow);
+        if (!string.IsNullOrWhiteSpace(client) && Directory.Exists(client))
+        {
+            LegacyMigrator.MigrateClient(client);
+        }
+
+        var playerBox = new TextBox
+        {
+            Text = _context.State.PlayerName,
+            PlaceholderText = "Minecraft 玩家名，例如 Notch",
+            MaxLength = 32,
+        };
+        var serverBox = new TextBox
+        {
+            Text = string.IsNullOrWhiteSpace(ConfigStore.Current.ServerAddress)
+                ? AppInfo.ServerAddress
+                : ConfigStore.Current.ServerAddress,
+            PlaceholderText = AppInfo.ServerAddress,
+        };
+        var tlsBox = new CheckBox
+        {
+            Content = "开启 TLS（HTTPS / SSL 握手）",
+            IsChecked = ConfigStore.Current.ServerTls,
+        };
         var developerMode = new CheckBox
         {
             Content = "开发人员模式（写入配置，保留调试与高级入口）",
             IsChecked = ConfigStore.Current.DeveloperMode,
             Margin = new Thickness(0, 4, 0, 0),
         };
-        panel.Children.Add(developerMode);
-        panel.Children.Add(errorText);
-
-        var dialog = new ContentDialog
+        var secondPanel = new StackPanel { Spacing = 10, MinWidth = 500 };
+        secondPanel.Children.Add(new TextBlock
         {
-            Title = "首次启动设置",
-            Content = panel,
-            PrimaryButtonText = "保存并进入",
+            Text = "第二步：输入玩家名，并设置 SweetPotato 登录服务器。",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        secondPanel.Children.Add(FieldLabel("玩家名"));
+        secondPanel.Children.Add(playerBox);
+        secondPanel.Children.Add(FieldLabel("服务器地址（host:port）"));
+        secondPanel.Children.Add(serverBox);
+        secondPanel.Children.Add(new TextBlock
+        {
+            Text = "默认 ce.lsfstudio.top:25555，TLS 开启；连接地址将保存为 https://host:port。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 100, 116, 139)),
+        });
+        secondPanel.Children.Add(tlsBox);
+        secondPanel.Children.Add(developerMode);
+
+        var second = new ContentDialog
+        {
+            Title = "首次启动 · 玩家与服务器",
+            Content = secondPanel,
+            PrimaryButtonText = "保存并连接",
             CloseButtonText = "稍后",
             DefaultButton = ContentDialogButton.Primary,
             IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(playerBox.Text),
             XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
         };
         playerBox.TextChanged += (_, _) =>
-            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(playerBox.Text);
-
-        var result = await dialog.ShowAsync();
-        if (result != ContentDialogResult.Primary)
+            second.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(playerBox.Text);
+        if (await second.ShowAsync() != ContentDialogResult.Primary)
         {
             ConfigStore.MarkConfigured();
             return;
         }
 
         var player = playerBox.Text.Trim();
-        var client = pathBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(client) && Directory.Exists(client))
+        if (string.IsNullOrWhiteSpace(player))
         {
-            LegacyMigrator.MigrateClient(client);
+            await UiHelpers.ShowAsync(RootGrid.XamlRoot, "玩家名不能为空", "请输入玩家名后再连接服务器。");
+            return;
         }
-
+        if (!ServerLinkService.TryNormalizeAddress(serverBox.Text, out var serverAddress, out var serverError))
+        {
+            await UiHelpers.ShowAsync(RootGrid.XamlRoot, "服务器地址无效", serverError);
+            return;
+        }
         ConfigStore.Update(c =>
         {
             c.PlayerName = player;
             c.ClientPath = client;
+            c.Repository = repository;
+            c.ServerAddress = serverAddress;
+            c.ServerTls = tlsBox.IsChecked == true;
             c.DeveloperMode = developerMode.IsChecked == true;
+            c.ServerCookie = "";
+            c.ServerCookieExpiresAt = "";
         });
         ConfigStore.MarkConfigured();
         _context.State.PlayerName = player;
@@ -178,6 +262,172 @@ public sealed partial class MainWindow : Window
         _context.AddLog("首次配置已保存：" + ConfigStore.ConfigFile);
     }
 
+    private static TextBlock FieldLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 100, 116, 139)),
+    };
+
+    private async Task EnsureServerSessionAsync()
+    {
+        var config = ConfigStore.Current;
+        if (string.IsNullOrWhiteSpace(config.PlayerName) || string.IsNullOrWhiteSpace(config.ServerAddress)) return;
+        ShowInfo("正在连接 SweetPotato 登录服务器…", InfoBarSeverity.Informational);
+        var boot = await _context.ReportServerBootAsync();
+        if (boot.IsNetworkError || boot.Status is "invalid_address" or "no_player" or "invalid_response")
+        {
+            ShowInfo(boot.Message.Length > 0 ? boot.Message : "服务器连接失败，已跳过本次上报。", InfoBarSeverity.Warning);
+            return;
+        }
+        if (boot.Authenticated)
+        {
+            await VerifyServerSessionAsync();
+            return;
+        }
+        if (boot.Status == "login_required")
+        {
+            if (await PromptServerLoginAsync()) await VerifyServerSessionAsync();
+            return;
+        }
+        if (boot.Status == "registration_required")
+        {
+            if (await PromptServerRegisterAsync()) await VerifyServerSessionAsync();
+            return;
+        }
+        ShowInfo(boot.Message.Length > 0 ? boot.Message : "服务器返回：" + boot.Status, InfoBarSeverity.Warning);
+    }
+
+    public Task ReconnectServerAsync() => EnsureServerSessionAsync();
+
+    private async Task VerifyServerSessionAsync()
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var session = await _context.CheckServerSessionAsync();
+            if (session.Authenticated)
+            {
+                ShowInfo($"服务器已连接：{ConfigStore.Current.PlayerName} · {ServerLinkService.DisplayUrl(ConfigStore.Current.ServerAddress, ConfigStore.Current.ServerTls)}", InfoBarSeverity.Success);
+                return;
+            }
+            if (session.Status == "cookie_expired" || session.ReloginRequired)
+            {
+                ShowInfo("登录 Cookie 已过期，请重新登录。", InfoBarSeverity.Warning);
+                if (!await PromptServerLoginAsync()) return;
+                continue;
+            }
+            ShowInfo(session.Message.Length > 0 ? session.Message : "服务器会话校验失败。", InfoBarSeverity.Warning);
+            return;
+        }
+        ShowInfo("重新登录后仍无法通过 Cookie 校验。", InfoBarSeverity.Warning);
+    }
+
+    private async Task<bool> PromptServerLoginAsync()
+    {
+        var config = ConfigStore.Current;
+        while (true)
+        {
+            var passwordBox = new PasswordBox { PlaceholderText = "AuthMe 密码" };
+            var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"请输入 {config.PlayerName} 的 AuthMe 密码，登录 {ServerLinkService.DisplayUrl(config.ServerAddress, config.ServerTls)}。",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            panel.Children.Add(passwordBox);
+            panel.Children.Add(new TextBlock
+            {
+                Text = "密码只用于本次 AuthMe 校验，不会写入配置文件或日志。",
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 100, 116, 139)),
+            });
+            var dialog = new ContentDialog
+            {
+                Title = "登录 SweetPotato 服务器",
+                Content = panel,
+                PrimaryButtonText = "登录",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
+            var result = await _context.LoginServerAsync(passwordBox.Password);
+            if (result.Authenticated)
+            {
+                ShowInfo("登录成功，欢迎回来。", InfoBarSeverity.Success);
+                return true;
+            }
+            if (result.Status == "registration_required" || result.Registered == false && result.HttpStatus == 409)
+            {
+                return await PromptServerRegisterAsync();
+            }
+            if (result.IsNetworkError || result.HttpStatus >= 500 || result.HttpStatus == 429)
+            {
+                await UiHelpers.ShowAsync(RootGrid.XamlRoot, "登录失败", result.Message.Length > 0 ? result.Message : "服务器暂不可用");
+                return false;
+            }
+            await UiHelpers.ShowAsync(RootGrid.XamlRoot, "登录失败", result.Message.Length > 0 ? result.Message : "密码错误，请重试。");
+        }
+    }
+
+    private async Task<bool> PromptServerRegisterAsync()
+    {
+        if (!await UiHelpers.ConfirmAsync(RootGrid.XamlRoot, "尚未注册",
+                $"{ConfigStore.Current.PlayerName} 尚未在 AuthMe 注册。是否现在通过服务器注册接口设置密码？", "现在注册"))
+            return false;
+        while (true)
+        {
+            var passwordBox = new PasswordBox { PlaceholderText = "密码（4-128 字符）" };
+            var confirmBox = new PasswordBox { PlaceholderText = "再次输入密码" };
+            var panel = new StackPanel { Spacing = 8, MinWidth = 420 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"为 {ConfigStore.Current.PlayerName} 设置 AuthMe 密码。注册成功后会自动登录。",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            panel.Children.Add(passwordBox);
+            panel.Children.Add(confirmBox);
+            var dialog = new ContentDialog
+            {
+                Title = "注册 AuthMe 账号",
+                Content = panel,
+                PrimaryButtonText = "注册",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
+            if (passwordBox.Password.Length < 4 || passwordBox.Password.Length > 128)
+            {
+                await UiHelpers.ShowAsync(RootGrid.XamlRoot, "密码长度不足", "密码长度需为 4 到 128 个字符。");
+                continue;
+            }
+            if (passwordBox.Password != confirmBox.Password)
+            {
+                await UiHelpers.ShowAsync(RootGrid.XamlRoot, "密码不一致", "两次输入的密码不一致。");
+                continue;
+            }
+            var result = await _context.RegisterServerAsync(passwordBox.Password, confirmBox.Password);
+            if (result.Authenticated)
+            {
+                ShowInfo("注册并登录成功。", InfoBarSeverity.Success);
+                return true;
+            }
+            if (result.Status == "already_registered")
+            {
+                return await PromptServerLoginAsync();
+            }
+            if (result.IsNetworkError || result.HttpStatus >= 500)
+            {
+                await UiHelpers.ShowAsync(RootGrid.XamlRoot, "注册失败", result.Message.Length > 0 ? result.Message : "服务器暂不可用");
+                return false;
+            }
+            await UiHelpers.ShowAsync(RootGrid.XamlRoot, "注册失败", result.Message.Length > 0 ? result.Message : "AuthMe 拒绝注册。");
+        }
+    }
     internal Grid HomeOverlay => RootGrid;
 
     private void HomePane()
@@ -397,6 +647,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "稍后",
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
         };
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Primary)

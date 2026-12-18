@@ -15,16 +15,20 @@ public sealed class GitSnapshotResult
 /// </summary>
 public sealed class GitStreamingService
 {
-    private readonly string _gitUrl;
+    private readonly string? _gitUrl;
+
+    private string GitUrl => string.IsNullOrWhiteSpace(_gitUrl)
+        ? AppInfo.ActiveClientRepository
+        : _gitUrl;
 
     public GitStreamingService(string? gitUrl = null)
     {
-        _gitUrl = gitUrl ?? AppInfo.ClientRepositoryGit;
+        _gitUrl = string.IsNullOrWhiteSpace(gitUrl) ? null : gitUrl.Trim();
     }
 
     public async Task<string> GetLatestHashAsync(string branch = "main", CancellationToken ct = default)
     {
-        var client = new GitSmartHttpClient(_gitUrl);
+        var client = new GitSmartHttpClient(GitUrl);
         await client.DiscoverAsync(ct);
         var reference = await client.GetMainRefAsync(branch, ct);
         return reference.Sha;
@@ -43,7 +47,7 @@ public sealed class GitStreamingService
             throw new IOException("目标目录不是空目录：" + target);
         }
         progress(5, "连接 Git 仓库");
-        var client = new GitSmartHttpClient(_gitUrl);
+        var client = new GitSmartHttpClient(GitUrl);
         await client.DiscoverAsync(ct);
         return await FetchAndCheckoutAsync(
             client,
@@ -67,7 +71,7 @@ public sealed class GitStreamingService
         }
 
         progress(5, "连接 Git 仓库");
-        var client = new GitSmartHttpClient(_gitUrl);
+        var client = new GitSmartHttpClient(GitUrl);
         await client.DiscoverAsync(ct);
         var reference = await client.GetMainRefAsync("main", ct);
         log("Git 最新提交：" + reference.Sha);
