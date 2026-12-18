@@ -189,4 +189,3 @@ dotnet run --project Tests/Updates.Tests.csproj
 - [docs/changelog.md](docs/changelog.md)
 - [docs/development-rules.md](docs/development-rules.md)
 - [docs/handoff.md](docs/handoff.md)
-- [docs/old-version/README.md](docs/old-version/README.md)
