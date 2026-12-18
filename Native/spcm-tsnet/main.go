@@ -37,6 +37,9 @@ func main() {
 	bindIP := flag.String("bind-ip", "127.0.0.1", "local IP to bind relay listeners on")
 	relayStr := flag.String("relays", "25555=25555,25565=25565", "comma-separated local=remote TCP relays")
 	probeTarget := flag.String("probe-target", "100.64.0.1:25565", "tailnet TCP target to verify after READY")
+	serve := flag.Bool("serve", false, "listen on the tailnet and forward to a local TCP target")
+	listenPort := flag.Int("listen-port", 25565, "tailnet TCP port to listen on in serve mode")
+	localTarget := flag.String("local-target", "127.0.0.1:25565", "local TCP target in serve mode")
 	verbose := flag.Bool("v", false, "verbose tsnet logs")
 	parentStdin := flag.Bool("parent-stdin", false, "exit when the parent closes stdin")
 	flag.Parse()
@@ -90,6 +93,7 @@ func main() {
 	ctx := context.Background()
 	lastState, lastAuth, lastIPs := "", "", ""
 	relaysStarted := false
+	serveStarted := false
 	lastStatusAt := time.Time{}
 	for {
 		st, err := lc.Status(ctx)
@@ -123,19 +127,62 @@ func main() {
 				lastState, lastIPs, lastStatusAt = state, ipsText, time.Now()
 			}
 			if state == "Running" && len(ips) > 0 {
-				if !relaysStarted {
+				if *serve {
+					if !serveStarted {
+						serveStarted = true
+						if err := startServe(s, *listenPort, *localTarget); err == nil {
+							out("READY ip=%s hostname=%s", ips[0], *hostname)
+							out("SERVE_READY ip=%s listen=%d local=%s", ips[0], *listenPort, *localTarget)
+						}
+					}
+				} else if !relaysStarted {
 					relaysStarted = true
 					startRelays(s, relays, *targetIP, *bindIP)
 					out("READY ip=%s hostname=%s", ips[0], *hostname)
 					go probeTargetConnectivity(s, *probeTarget)
 				}
-			} else if relaysStarted && state != "Running" {
+			} else if !*serve && relaysStarted && state != "Running" {
 				relaysStarted = false
 				out("NOT_READY state=%s", state)
 			}
 		}
 		time.Sleep(750 * time.Millisecond)
 	}
+}
+
+func startServe(s *tsnet.Server, listenPort int, localTarget string) error {
+	ln, err := s.Listen("tcp", ":"+strconv.Itoa(listenPort))
+	if err != nil {
+		out("SERVE_ERROR listen=%d error=%q", listenPort, err.Error())
+		return err
+	}
+	out("SERVE_OK listen=%d local=%s", listenPort, localTarget)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				out("SERVE_ERROR accept=%q", err.Error())
+				return
+			}
+			go forwardToLocal(c, localTarget)
+		}
+	}()
+	return nil
+}
+
+func forwardToLocal(c net.Conn, localTarget string) {
+	defer c.Close()
+	d, err := net.DialTimeout("tcp", localTarget, 5*time.Second)
+	if err != nil {
+		out("SERVE_DIAL_ERROR target=%s error=%q", localTarget, err.Error())
+		return
+	}
+	defer d.Close()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(d, c); d.Close(); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(c, d); c.Close(); done <- struct{}{} }()
+	<-done
+	<-done
 }
 
 func probeTargetConnectivity(s *tsnet.Server, target string) {

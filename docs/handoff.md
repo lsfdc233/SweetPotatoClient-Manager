@@ -49,4 +49,5 @@
 2. 玩家端更新到 `v0.3.2-03244`，工具页重新开启内嵌代理，允许 UAC 添加回环地址；只更新服务器端无效，因为客户端 helper 需要新版本。
 3. 回环别名仅解决 `100.64.0.1`；其他 Tailnet IP 仍不会注入系统路由。
 4. 内嵌代理开启期间需保持 Manager 运行。
-5. 不要提交 `tailscale/`、`signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
+5. **v0.3.2-03244 之后服务端已内置 tsnet（插件 1.1.0）**：Bukkit 接替本机 Tailscale，节点 15 占用 100.64.0.1，原官方节点 1 改到 100.64.0.15，Tailscale 服务手动/已停止；详见 [server-tsnet.md](server-tsnet.md)。
+6. 不要提交 `tailscale/`、`signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
