@@ -25,6 +25,7 @@ public sealed class AppConfig
     public bool ProxyEnabled { get; set; }
     public string ProxyDnsIp { get; set; } = AppInfo.ProxyDnsIp;
     public string ProxyEmbeddedRelays { get; set; } = AppInfo.ProxyEmbeddedRelays;
+    public string ProxyEmbeddedBindIp { get; set; } = AppInfo.ProxyDnsIp;
     public bool ProxyPreferEmbedded { get; set; }
 }
 
@@ -180,6 +181,7 @@ public static class ConfigStore
             ProxyLoginServer = AppInfo.ProxyLoginServer,
             ProxyDnsIp = AppInfo.ProxyDnsIp,
             ProxyEmbeddedRelays = AppInfo.ProxyEmbeddedRelays,
+            ProxyEmbeddedBindIp = AppInfo.ProxyDnsIp,
         };
 
         if (!string.IsNullOrWhiteSpace(config.ClientPath))
@@ -217,6 +219,7 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.ProxyDnsIp)) config.ProxyDnsIp = AppInfo.ProxyDnsIp;
         if (string.IsNullOrWhiteSpace(config.ProxyEmbeddedRelays))
             config.ProxyEmbeddedRelays = AppInfo.ProxyEmbeddedRelays;
+        if (string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp)) config.ProxyEmbeddedBindIp = AppInfo.ProxyDnsIp;
     }
 }
 

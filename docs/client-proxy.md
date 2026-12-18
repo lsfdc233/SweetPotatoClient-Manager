@@ -2,6 +2,8 @@
 
 > v0.3.2-03233：开启代理**不修改 hosts**，仅建立并验证隧道，确保 `100.64.0.1:25565` 可连接。
 
+> v0.3.2-03244：内嵌模式开启时通过 UAC 临时向回环接口添加 `100.64.0.1/32`，helper 以 `-bind-ip 100.64.0.1` 监听本机端口并经 tsnet 转发，普通程序可直接连接 `100.64.0.1:25565`。关闭时移除回环地址；仍不修改 hosts/DNS。
+
 ## 两种模式
 
 ### system 模式
@@ -37,11 +39,11 @@ Manager 启动 Assets/spcm-tsnet.exe（tailscale.com/tsnet）
 默认转发：
 
 ```text
-127.0.0.1:25555 → 100.64.0.1:25555
-127.0.0.1:25565 → 100.64.0.1:25565
+100.64.0.1:25555 → 100.64.0.1:25555
+100.64.0.1:25565 → 100.64.0.1:25565
 ```
 
-回环转发只是可选访问路径；不会写入系统 DNS 或 hosts。`proxyEmbeddedRelays` 可调整。
+监听地址由 `proxyEmbeddedBindIp` 控制（默认 `100.64.0.1`，需要 UAC 添加回环别名）；设为 `127.0.0.1` 可避免 UAC，但只能由本机回环地址访问。不会写入系统 DNS 或 hosts。`proxyEmbeddedRelays` 可调整端口。
 
 ## 内嵌客户端
 
@@ -61,11 +63,13 @@ proxyLoginServer: https://ily.lsfstudio.top:10226
 proxyEnabled: false
 proxyDnsIp: 100.64.0.1
 proxyEmbeddedRelays: "25555=25555,25565=25565"
+proxyEmbeddedBindIp: 100.64.0.1
 proxyPreferEmbedded: false
 ```
 
 - `proxyPreferEmbedded: true`：强制内嵌 tsnet，不调用系统 Tailscale。
 - `proxyEmbeddedRelays`：`本机端口=目标端口`，逗号分隔；必须全部监听成功才继续验证。
+- `proxyEmbeddedBindIp`：内嵌 helper 的本地监听地址，默认 `100.64.0.1`；开启时通过 UAC 临时添加到回环接口。
 - `proxyEnabled` 表示上次开启状态；Manager 退出后内嵌 helper 会结束，需要再次开启。
 - 不再有 hosts / DNS 覆盖配置项；旧配置中的相关字段会被忽略。
 
@@ -77,7 +81,7 @@ proxyPreferEmbedded: false
 
 ## 边界
 
-- 内嵌客户端是用户态 tsnet，不是完整系统 VPN；不创建 TUN/系统路由/MagicDNS/Exit Node/子网路由。
+- 内嵌客户端是用户态 tsnet，不是完整系统 VPN；只通过临时回环别名暴露 `100.64.0.1:25565`（及配置端口），不创建 TUN、不注入其他 Tailnet 路由/MagicDNS/Exit Node/子网路由。
 - 不修改 hosts，不改变系统 DNS。
 - 开启内嵌代理期间需要保持 Manager 运行；退出 Manager 会结束 relay。
 - 不替代 Tailscale 登录页/浏览器认证。

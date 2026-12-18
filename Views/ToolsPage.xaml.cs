@@ -243,14 +243,34 @@ public sealed partial class ToolsPage : Page
             SetProxyInfo(InfoBarSeverity.Warning, "请先设置玩家名。");
             return;
         }
+        var bindIp = string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp) ? config.ProxyDnsIp : config.ProxyEmbeddedBindIp;
+        if (!IPAddress.TryParse(bindIp, out var bindAddress))
+        {
+            SetProxyInfo(InfoBarSeverity.Warning, "内嵌代理监听地址无效：" + bindIp);
+            return;
+        }
+        var aliasNeeded = !IPAddress.IsLoopback(bindAddress);
+        var aliasAdded = false;
+        var keepAlias = false;
         _context.EmbeddedProxy?.Dispose();
         _context.EmbeddedProxy = null;
         EmbeddedScaleAttempt? attempt = null;
         try
         {
+            if (aliasNeeded)
+            {
+                SetProxyInfo(InfoBarSeverity.Informational, $"正在为内嵌隧道添加本地回环地址 {bindIp}（可能弹出 UAC）…");
+                var alias = await NetworkAliasService.EnsureAsync(bindIp, true);
+                if (!alias.Applied)
+                {
+                    SetProxyInfo(InfoBarSeverity.Error, "无法建立本机 " + bindIp + "：" + alias.Message);
+                    return;
+                }
+                aliasAdded = true;
+            }
             SetProxyInfo(InfoBarSeverity.Informational, "正在启动内嵌轻量 tsnet 用户态客户端…");
             attempt = _context.EmbeddedScale.Start(config.PlayerName, config.ProxyLoginServer,
-                config.ProxyEmbeddedRelays, config.ProxyDnsIp);
+                config.ProxyEmbeddedRelays, config.ProxyDnsIp, bindIp);
             var (authId, readyIp) = await attempt.WaitForStartAsync(TimeSpan.FromSeconds(45));
             if (authId == null && readyIp == null)
             {
@@ -302,14 +322,16 @@ public sealed partial class ToolsPage : Page
             }
             _context.EmbeddedProxy = attempt;
             attempt = null;
+            keepAlias = true;
             ConfigStore.Update(c => c.ProxyEnabled = true);
             SetProxyInfo(InfoBarSeverity.Success,
-                $"内嵌客户端代理已开启：{readyIp} · {AppInfo.ProxyCheckTarget} 可连接 · 本地转发 {current.ProxyEmbeddedRelays}");
+                $"内嵌客户端代理已开启：{readyIp} · 本机 {AppInfo.ProxyCheckTarget} 可连接 · 转发 {current.ProxyEmbeddedRelays}");
             _context.AddLog($"内嵌客户端代理已开启：{readyIp} / Headscale={current.ProxyLoginServer} / relays={current.ProxyEmbeddedRelays}");
         }
         finally
         {
             attempt?.Dispose();
+            if (aliasAdded && !keepAlias) await NetworkAliasService.EnsureAsync(bindIp, false);
         }
     }
 
@@ -319,12 +341,20 @@ public sealed partial class ToolsPage : Page
         _proxyBusy = true;
         try
         {
+            var config = ConfigStore.Current;
             var hadEmbedded = _context.EmbeddedProxy != null;
             _context.EmbeddedProxy?.Dispose();
             _context.EmbeddedProxy = null;
             ConfigStore.Update(c => c.ProxyEnabled = false);
-            SetProxyInfo(InfoBarSeverity.Success,
-                hadEmbedded ? "内嵌客户端已停止，隧道已关闭。" : "客户端代理已关闭，Tailscale 连接保持不变。");
+            var aliasMessage = "";
+            var bindIp = string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp) ? config.ProxyDnsIp : config.ProxyEmbeddedBindIp;
+            if (NetworkAliasService.IsLoopbackAssigned(bindIp))
+            {
+                var alias = await NetworkAliasService.EnsureAsync(bindIp, false);
+                if (!alias.Applied) aliasMessage = "；" + alias.Message;
+            }
+            SetProxyInfo(aliasMessage.Length == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
+                hadEmbedded ? "内嵌客户端已停止，隧道已关闭。" + aliasMessage : "客户端代理已关闭，Tailscale 连接保持不变。");
             _context.AddLog("客户端代理关闭：" + (hadEmbedded ? "内嵌客户端" : "系统 Tailscale"));
         }
         catch (Exception ex)

@@ -253,7 +253,7 @@ https://gh-proxy.com/
 ### 4.10 客户端代理（Tailscale / Headscale）
 
 - Manager **不得**把完整官方 Tailscale/tailscaled 二进制打进安装包或复制到自身目录；只优先调用本机官方 `C:\Program Files\Tailscale\tailscale.exe`。
-- 缺少系统 Tailscale 时使用 Manager 自行构建的 `Assets/spcm-tsnet.exe`（`tailscale.com/tsnet` 用户态客户端，源码 `Native/spcm-tsnet/main.go`）；内嵌 helper 不创建 TUN、不安装服务、不要求管理员。
+- 缺少系统 Tailscale 时使用 Manager 自行构建的 `Assets/spcm-tsnet.exe`（`tailscale.com/tsnet` 用户态客户端，源码 `Native/spcm-tsnet/main.go`）；内嵌 helper 不创建 TUN、不安装服务。为让普通程序访问 `100.64.0.1:25565`，开启内嵌代理时通过 UAC 临时向回环接口添加 `100.64.0.1/32`（helper 自身不要求常驻管理员）。
 - 内嵌模式通过 `proxyEmbeddedRelays` 本机回环转发访问 `100.64.0.1`；系统模式直接使用系统 Tailscale。
 - 工具页负责外部客户端状态检测、`tailscale login`、auth-id 上报、连接确认、目标 `100.64.0.1:25565` TCP 探测。
 - `auth-id` 上报必须验证登录 Cookie；Cookie 过期时先重新登录再重试注册。

@@ -1,52 +1,52 @@
 # 当前状态与交接
 
-> 功能版本：`v0.3.2-03233`  
+> 功能版本：`v0.3.2-03244`  
 > 项目路径：`D:\lsfdc\Projects\SweetPotatoClient-Manager`  
 > 整理时间：2026-12-18
 
-## 1. v0.3.2-03233
+## 1. v0.3.2-03244 诊断与修复
 
-- 开启代理**不修改 hosts / DNS**；删除 `HostsOverrideService` 与 hosts 相关配置、UI。
-- 成功条件：隧道已连接且 `100.64.0.1:25565` TCP 可连接。
-  - 系统 Tailscale 模式：Tailscale 已连接目标 Headscale 后直接 TCP 探测。
-  - 内嵌 tsnet 模式：helper 通过 tsnet Dial `100.64.0.1:25565`，输出 `PROBE_OK` 才成功。
-- 启动、安装、工具、关于页移除大段功能说明小字，仅保留必要状态/字段/按钮。
-- 保留内嵌轻量 tsnet 客户端（`Assets/spcm-tsnet.exe`，约 22 MB，基于 `tailscale.com/tsnet`）。
-- 系统 Tailscale 优先；没有时自动使用内嵌客户端；`proxyPreferEmbedded=true` 可强制内嵌。
-- 内嵌模式保留本机回环转发（`proxyEmbeddedRelays`，默认 25555、25565），但不写 hosts。
-- 验证：
-  - 独立 helper 注册后 Running，输出 `PROBE_OK target=100.64.0.1:25565`。
-  - 系统 Tailscale `100.64.0.1:25565` TCP 可达；Manager 开启成功并确认 hosts 未被修改。
-  - 此前内嵌 Manager 全流程（AuthMe → proxy/register → Headscale → Running → relay）已验证。
-  - 测试节点/用户、AuthMe 账号、MySQL 测试日志、内嵌状态已清理。
-  - `dotnet build` 通过，`Tests/Updates.Tests.csproj` 全部通过。
+**用户反馈**：其他玩家（内嵌节点 `100.64.0.10 / spcm-hina`）连不到本机 Minecraft `100.64.0.1:25565`。
+
+**诊断**：
+- 本机 Tailscale 状态正常，`tailscale ping 100.64.0.10` 经 DERP 成功；服务器监听 `0.0.0.0:25565`；防火墙规则允许 25565（`Allow_Custom_Ports_TCP` 全配置文件 + `放行牛逼端口` 私有配置文件）。
+- `spcm-hina` 是 Manager 内嵌 tsnet 节点。tsnet 是用户态网络栈，之前只暴露 `127.0.0.1` relay，普通程序/Minecraft 没有到 `100.64.0.1` 的系统路由，因此无法直连。
+- 之前的 `PROBE_OK` 只证明 helper 自己通过 tsnet 能到达目标，不代表系统其他进程能连接。
+
+**修复**：
+1. 新增 `NetworkAliasService`：开启内嵌代理时通过 UAC 执行一次性 PowerShell 助手，在 Windows 回环接口临时添加 `100.64.0.1/32`（`store=active`）。
+2. Go helper 新增 `-bind-ip`；Manager 新增 `proxyEmbeddedBindIp`（默认 `100.64.0.1`），relay 监听 `100.64.0.1:25555/25565`。
+3. 本机程序连接 `100.64.0.1:25565` 会命中 helper relay，再由 tsnet Dial 到 Headscale 内的 `100.64.0.1:25565`。
+4. 关闭内嵌代理时停止 helper 并移除回环地址；失败时也会清理刚添加的别名。
+5. 仍然**不修改 hosts/DNS**；系统 Tailscale 模式不变。
+6. 设置 `proxyEmbeddedBindIp: 127.0.0.1` 可避免 UAC，但普通程序只能访问 `127.0.0.1:25565`。
+
+**测试限制**：当前构建机本身有真实 Tailscale IP `100.64.0.1` 且 Minecraft 正在使用 25565，无法在本机安全测试回环别名添加；UAC 需要用户确认。尚未在 `spcm-hina` 端实际验证，需玩家更新 Manager 到 v0.3.2-03244 后重新开启内嵌代理并允许 UAC。
+
+## 2. 构建
+
+- Go helper：`gofmt` 不需要，`go build` 成功（含 `-bind-ip`、`-probe-target`）。
+- `dotnet build`：0 错误 0 警告。
+- `Tests/Updates.Tests.csproj`：全部通过。
+- 安装包/便携版构建成功，应用与安装包签名 Valid；应用目录 537 文件。
 - 构建产物：
-  - `神秘红薯管理器 v0.3.2-03233.exe`：67.31 MB，SHA-256 `22a7088ccd0fe7b09212ea065a6f69b9a8f364b9323d01d0e8e1b4cf3ec05de3`
-  - `dist/SweetPotatoClient-Manager-v0.3.2-03233.zip`：96.82 MB，SHA-256 `82c93bd10006f59b0c35b2b55c4075e5d8651e52327c166cc55fb5a86b52e26d`
-  - 应用目录 537 文件，含 helper 与许可；安装包/应用签名 Valid。
+  - `神秘红薯管理器 v0.3.2-03244.exe`：67.31 MB，SHA-256 `608dc2f75f1921b3d12b19f14fb0c17af6d0118de5f9ff9609153dad35a7ee98`
+  - `dist/SweetPotatoClient-Manager-v0.3.2-03244.zip`：96.82 MB，SHA-256 `107127af0696d26f7348bf5a4c6d57cb4c3f8311f7b3f774ee582ee396d48b41`
 
-## 2. 服务端插件
+## 3. 此前保留功能
 
-- 源码：`D:\lsfdc\Services\神秘红薯服务器\spcm-bridge`
-- 部署：`plugins\SweetPotatoManagerBridge.jar`
-- 监听 `0.0.0.0:25555`，正式 TrustAsia 证书 `spcm-tls.p12`。
-- MySQL `sweetpotato_manager`；表 `spcm_players` / `spcm_player_logs` / `spcm_sessions`。
-- `/api/v1/proxy/register` 验证 Cookie 后 SSH 到 Headscale 创建用户并注册设备。
-- SSH 源密钥 `headscale_id_ed25519`；运行时 SYSTEM 专用副本 `headscale_runtime_key`。
-- 命令 `spcmbridge firewall` 已执行，公网 25555 入站规则已添加。
-- 公网 `https://ce.lsfstudio.top:25555/api/v1/health` 正常。
-
-## 3. 运行环境
-
-- 服务器由 MCSManager 托管并自动重启，当前加载最新插件。
-- 系统 Tailscale 1.106.6 已连接 `https://ily.lsfstudio.top:10226`，地址 `100.64.0.1`。
-- 内嵌 helper 通过 stdin 与 Manager 绑定；Manager 退出会结束 relay。
-- 不再需要 UAC 写 hosts；Manager 不修改 system DNS。
-- 内嵌状态目录：`%LOCALAPPDATA%\SweetPotatoClient-Manager\proxy\tsnet\<玩家名>`。
+- v0.3.2-03233：开启代理不写 hosts；系统/内嵌模式均探测 `100.64.0.1:25565`；四页功能说明小字精简。
+- v0.3.2-03222：内嵌轻量 tsnet 客户端（`Assets/spcm-tsnet.exe`，约 22 MB，BSD-3-Clause，源码 `Native/spcm-tsnet/main.go`）；系统 Tailscale 优先。
+- Bukkit 插件 `/api/v1/proxy/register`、Headscale SSH 用户创建/设备注册、正式 TLS、公网 25555、AuthMe/Cookie/MySQL 均正常。
+- 服务器由 MCSManager 托管，当前运行最新插件；公网 `https://ce.lsfstudio.top:25555/api/v1/health` 正常。
+- 当前 Headscale 在线节点包含真实玩家 `spcm-hina` 100.64.0.10；不要删除真实节点/用户/日志。
+- 系统 Tailscale 连接 `https://ily.lsfstudio.top:10226`，本机 IP `100.64.0.1`。
+- 测试账号 `SpcmProbe_`、`SpcmTsnet_` 等已清理；MySQL 仅保留真实玩家记录。
 
 ## 4. 待办/注意
 
-1. 推送 `v0.3.2-03233` commit/tag，发布 Release（便携 ZIP + 安装包）。
-2. 内嵌模式是用户态 tsnet，只转发配置的本机端口，不提供全局系统 VPN/Exit Node/MagicDNS/子网路由。
-3. 内嵌模式开启期间需保持 Manager 运行。
-4. 不要提交 `tailscale/`、`signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
+1. 推送 `v0.3.2-03244` commit/tag，发布 Release。
+2. 玩家端更新到 `v0.3.2-03244`，工具页重新开启内嵌代理，允许 UAC 添加回环地址；只更新服务器端无效，因为客户端 helper 需要新版本。
+3. 回环别名仅解决 `100.64.0.1`；其他 Tailnet IP 仍不会注入系统路由。
+4. 内嵌代理开启期间需保持 Manager 运行。
+5. 不要提交 `tailscale/`、`signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。

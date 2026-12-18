@@ -34,6 +34,7 @@ func main() {
 	stateDir := flag.String("state-dir", "", "persistent tsnet state directory")
 	hostname := flag.String("hostname", "spcm-player", "node hostname")
 	targetIP := flag.String("target-ip", "100.64.0.1", "tailnet target IP")
+	bindIP := flag.String("bind-ip", "127.0.0.1", "local IP to bind relay listeners on")
 	relayStr := flag.String("relays", "25555=25555,25565=25565", "comma-separated local=remote TCP relays")
 	probeTarget := flag.String("probe-target", "100.64.0.1:25565", "tailnet TCP target to verify after READY")
 	verbose := flag.Bool("v", false, "verbose tsnet logs")
@@ -124,7 +125,7 @@ func main() {
 			if state == "Running" && len(ips) > 0 {
 				if !relaysStarted {
 					relaysStarted = true
-					startRelays(s, relays, *targetIP)
+					startRelays(s, relays, *targetIP, *bindIP)
 					out("READY ip=%s hostname=%s", ips[0], *hostname)
 					go probeTargetConnectivity(s, *probeTarget)
 				}
@@ -172,9 +173,9 @@ func parseRelays(text string) []relaySpec {
 	return result
 }
 
-func startRelays(s *tsnet.Server, relays []relaySpec, targetIP string) {
+func startRelays(s *tsnet.Server, relays []relaySpec, targetIP, bindIP string) {
 	for _, r := range relays {
-		listenAddr := "127.0.0.1:" + strconv.Itoa(r.Local)
+		listenAddr := net.JoinHostPort(bindIP, strconv.Itoa(r.Local))
 		ln, err := net.Listen("tcp", listenAddr)
 		if err != nil {
 			out("RELAY_ERROR local=%d remote=%d error=%q", r.Local, r.Remote, err.Error())

@@ -36,7 +36,8 @@ public sealed class EmbeddedScaleService
         return name.Length <= 63 ? name : name[..63].Trim('-');
     }
 
-    public EmbeddedScaleAttempt Start(string playerName, string controlUrl, string relays, string targetIp)
+    public EmbeddedScaleAttempt Start(string playerName, string controlUrl, string relays, string targetIp,
+        string bindIp = "127.0.0.1")
     {
         if (!Available) throw new FileNotFoundException("Manager 安装目录缺少内嵌轻量客户端 Assets/spcm-tsnet.exe。");
         var config = ConfigStore.Current;
@@ -44,7 +45,7 @@ public sealed class EmbeddedScaleService
         stateKey = Regex.Replace(stateKey, "[^a-z0-9._-]", "_");
         var stateDir = Path.Combine(AppEnvironment.DataRoot, "proxy", "tsnet", stateKey);
         Directory.CreateDirectory(stateDir);
-        return new EmbeddedScaleAttempt(ExecutablePath, controlUrl, stateDir, SafeHostname(playerName), targetIp, relays);
+        return new EmbeddedScaleAttempt(ExecutablePath, controlUrl, stateDir, SafeHostname(playerName), targetIp, relays, bindIp);
     }
 }
 
@@ -67,7 +68,7 @@ public sealed class EmbeddedScaleAttempt : IDisposable
     private bool _disposed;
 
     public EmbeddedScaleAttempt(string executable, string controlUrl, string stateDir, string hostname,
-        string targetIp, string relays)
+        string targetIp, string relays, string bindIp)
     {
         ExpectedRelays = EmbeddedScaleService.ExpectedRelays(relays);
         var info = new ProcessStartInfo
@@ -87,6 +88,7 @@ public sealed class EmbeddedScaleAttempt : IDisposable
                      "-state-dir", stateDir,
                      "-hostname", hostname,
                      "-target-ip", targetIp,
+                     "-bind-ip", bindIp,
                      "-relays", relays,
                      "-probe-target", AppInfo.ProxyCheckTarget,
                      "-parent-stdin",
