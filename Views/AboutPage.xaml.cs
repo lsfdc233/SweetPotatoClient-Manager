@@ -41,8 +41,8 @@ public sealed partial class AboutPage : Page
         ServerUrlText.Text = "连接地址：" + ServerLinkService.DisplayUrl(ServerAddressBox.Text, ServerTlsBox.IsChecked == true);
         var config = ConfigStore.Current;
         ServerCookieText.Text = string.IsNullOrWhiteSpace(config.ServerCookie)
-            ? "Cookie：尚未登录（下次启动或保存后重新连接时会提示 AuthMe 密码）。"
-            : $"Cookie：已保存 · 有效期至 {config.ServerCookieExpiresAt}";
+            ? "Cookie：未登录"
+            : $"Cookie 有效期至 {config.ServerCookieExpiresAt}";
     }
 
     private void ServerSettingsChanged(object sender, RoutedEventArgs e)

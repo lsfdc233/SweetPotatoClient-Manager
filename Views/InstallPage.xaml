@@ -32,9 +32,6 @@
                             <FontIcon Glyph="&#xE896;" FontSize="20" Foreground="White"/>
                             <TextBlock Text="安装整合包" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
                         </StackPanel>
-                        <TextBlock Text="首次安装或选择已有 SweetPotatoClient 实例。后续文件差异安装后可在「更新和下载」按需选择。"
-                                   Foreground="#EAF2FF" FontSize="13" TextWrapping="Wrap"/>
-                        <TextBlock Text="内置 Git smart HTTP v2 fetch · 不依赖 Git 可执行文件" Foreground="#BFDBFE" FontSize="12"/>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -52,8 +49,6 @@
                             <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
                             <TextBlock Text="安装位置" FontSize="16" FontWeight="SemiBold"/>
                         </StackPanel>
-                        <TextBlock Text="如果选择的目录本身不以 SweetPotatoClient 结尾，会自动创建 SweetPotatoClient 子目录。"
-                                   FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -90,10 +85,6 @@
                     </StackPanel>
                 </Border>
             </Grid>
-
-            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
-                     Title="Git 流式安装"
-                     Message="Manager 通过内置 Git smart HTTP v2 fetch 拉取整合包，解析 pack 后写入 version.txt、.sweetpotato 清单，并保存客户端目录到 Config/config.yaml。"/>
 
             <Border Padding="20" CornerRadius="14"
                     Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"

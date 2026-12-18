@@ -4,8 +4,8 @@
 
 历史时间线由 `UpdateEngine.Timeline` 读取当前实例，先归并运行与操作，再由 `HistoryTimeline.Filter` 筛选。组合按内容与受管基线复用，操作保留独立时间和来源。写入后核验结果随事务日志保存，`installed.json` 仍是提交标记。中断后可重放历史记录发布，浏览时间线不会自行执行恢复。
 
-> 适用：SweetPotatoClient-Manager `v0.3.2-03222`  
-> 代码基线：`main` + v0.3.2-03222；文档提交后 HEAD 会前进  
+> 适用：SweetPotatoClient-Manager `v0.3.2-03233`  
+> 代码基线：`main` + v0.3.2-03233；文档提交后 HEAD 会前进  
 > 旧版（≤ `v0.0.7-00731`）请看 [old-version/technical.md](old-version/technical.md)，不要混用。
 
 ## 1. 总体架构
@@ -187,8 +187,6 @@ deviceId: "本地随机设备 ID"
 serverCertificateSha256: "CEFB9FAE45D8A534C8C3A1F100BFA2515F51AE95F78FC18BEE4A2A276A78825C"
 proxyLoginServer: https://ily.lsfstudio.top:10226
 proxyEnabled: false
-proxyAutoDns: true
-proxyDnsHost: ce.lsfstudio.top
 proxyDnsIp: 100.64.0.1
 proxyEmbeddedRelays: 25555=25555,25565=25565
 proxyPreferEmbedded: false
@@ -200,7 +198,7 @@ proxyPreferEmbedded: false
 
 ### 4.1.1 客户端代理字段
 
-`proxyLoginServer` 默认 `https://ily.lsfstudio.top:10226`。Manager 优先使用本机官方 `tailscale.exe`；没有可用系统客户端时启动内嵌 `Assets/spcm-tsnet.exe`（`tailscale.com/tsnet` 用户态节点），解析 `hskey-authreq-...` 后上报 `/api/v1/proxy/register`。Bukkit 插件验证 Cookie 后 SSH 执行 Headscale CLI 创建/查找用户并注册设备。系统模式 hosts 写 `ce.lsfstudio.top → 100.64.0.1`；内嵌模式通过本机回环 relay `25555→25555`、`25565→25565`，hosts 写 `ce.lsfstudio.top → 127.0.0.1`。内嵌 helper 源码 `Native/spcm-tsnet/main.go`、构建脚本 `Native/build-spcm-tsnet.ps1`，BSD-3-Clause 许可随包。hosts 写入在非管理员时通过 UAC 助手。详见 [client-proxy.md](client-proxy.md)。
+`proxyLoginServer` 默认 `https://ily.lsfstudio.top:10226`。Manager 优先使用本机官方 `tailscale.exe`；没有可用系统客户端时启动内嵌 `Assets/spcm-tsnet.exe`（`tailscale.com/tsnet` 用户态节点），解析 `hskey-authreq-...` 后上报 `/api/v1/proxy/register`。Bukkit 插件验证 Cookie 后 SSH 执行 Headscale CLI 创建/查找用户并注册设备。系统模式直接探测 `100.64.0.1:25565`；内嵌模式建立本机回环 relay `25555→25555`、`25565→25565`，并由 helper 通过 tsnet 探测 `100.64.0.1:25565`，输出 `PROBE_OK` 才算成功。**两种模式都不修改 hosts/DNS。** 内嵌 helper 源码 `Native/spcm-tsnet/main.go`、构建脚本 `Native/build-spcm-tsnet.ps1`，BSD-3-Clause 许可随包。详见 [client-proxy.md](client-proxy.md)。
 
 页面重构：启动、安装、工具、关于统一采用首页的深色图片 Hero、卡片、图标、12/14/16 字号层级与 WinUI 主题资源；工具页增加客户端代理卡片。
 

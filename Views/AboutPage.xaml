@@ -39,8 +39,6 @@
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Text="SweetPotatoClient Manager" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
-                            <TextBlock x:Name="TaglineText" Text="Windows 原生 · WinUI 3 · Git 流式更新"
-                                       FontSize="13" Foreground="#EAF2FF"/>
                             <TextBlock x:Name="VersionText" Text="v0.3.1-03118" FontSize="12" Foreground="#BFDBFE"/>
                         </StackPanel>
                         <Button Grid.Column="2" Background="White" Foreground="#103B78" RequestedTheme="Light"
@@ -68,8 +66,6 @@
                             <FontIcon Glyph="&#xE80F;" FontSize="16"/>
                             <TextBlock Text="项目" FontSize="16" FontWeight="SemiBold"/>
                         </StackPanel>
-                        <TextBlock Text="Windows 原生 SweetPotatoClient 管理器：安装、按需更新、历史恢复、启动与客户端代理。"
-                                   TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <Button Content="主仓库 · GitHub" HorizontalAlignment="Stretch" Click="OpenMainRepoClicked"/>
                         <Button Content="备用仓库 · Forgejo" HorizontalAlignment="Stretch" Click="OpenBackupRepoClicked"/>
                         <Button Content="国内加速 · gh-proxy" HorizontalAlignment="Stretch" Click="OpenProxyClicked"/>
@@ -84,10 +80,6 @@
                             <TextBlock Text="贡献者" FontSize="16" FontWeight="SemiBold"/>
                         </StackPanel>
                         <TextBlock Text="LiSFeDCo_ · 项目发起与维护" FontSize="13"/>
-                        <TextBlock Text="PCL-CE / PCL Community · 启动逻辑与交互参考" FontSize="12"
-                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Text="GitHub 主仓库是贡献与更新的第一来源；Forgejo 为备用。"
-                                   FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                         <Button Content="查看贡献指南" HorizontalAlignment="Stretch" Click="OpenContributingClicked"/>
                     </StackPanel>
                 </Border>
@@ -116,9 +108,6 @@
                         <FontIcon Glyph="&#xE774;" FontSize="16"/>
                         <TextBlock Text="SweetPotato 登录服务器" FontSize="16" FontWeight="SemiBold"/>
                     </StackPanel>
-                    <TextBlock Text="启动时向服务器上报玩家、设备和时间；AuthMe 登录后的 Cookie 有效期 7 天。修改地址会清除旧 Cookie。"
-                               FontSize="12" TextWrapping="Wrap"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <Grid ColumnSpacing="14">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -149,15 +138,6 @@
                 </StackPanel>
             </Border>
 
-            <Border Padding="18" CornerRadius="14"
-                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="客户端代理" FontSize="16" FontWeight="SemiBold"/>
-                    <TextBlock Text="客户端代理优先使用本机官方 Tailscale；没有时使用 Manager 内嵌的轻量 tsnet 用户态客户端（本地回环转发，无需管理员）。开关、状态和 DNS 覆盖在「工具」页设置。"
-                               TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                </StackPanel>
-            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>

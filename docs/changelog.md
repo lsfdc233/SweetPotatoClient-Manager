@@ -3,6 +3,15 @@
 > 当前版本文档。`≤ v0.0.7-00731` 的旧 Java 更新器日志见
 > [old-version/changelog.md](old-version/changelog.md)。
 
+## v0.3.2-03233 · 仅连接隧道、不修改 hosts
+
+- 开启代理不再修改 hosts，也不恢复/写入任何 DNS 覆盖。
+- 系统 Tailscale 模式：确认已连接目标 Headscale 后，直接验证 `100.64.0.1:25565` TCP。
+- 内嵌 tsnet 模式：新增 `PROBE_OK target=100.64.0.1:25565` 探测；只有通过 tsnet 直连目标成功才判定开启。
+- 删除 `HostsOverrideService` 及 hosts/DNS 相关配置、UI 状态。
+- 启动、安装、工具、关于页移除大段功能说明小字，保留必要状态、字段和按钮。
+- 版本 `v0.3.2-03233`。
+
 ## v0.3.2-03222 · 内嵌轻量 tsnet 客户端
 
 - 玩家端不再要求安装官方 Tailscale。Manager 内置 `spcm-tsnet.exe`，基于 `tailscale.com/tsnet` 用户态网络栈。

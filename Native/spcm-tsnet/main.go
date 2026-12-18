@@ -35,6 +35,7 @@ func main() {
 	hostname := flag.String("hostname", "spcm-player", "node hostname")
 	targetIP := flag.String("target-ip", "100.64.0.1", "tailnet target IP")
 	relayStr := flag.String("relays", "25555=25555,25565=25565", "comma-separated local=remote TCP relays")
+	probeTarget := flag.String("probe-target", "100.64.0.1:25565", "tailnet TCP target to verify after READY")
 	verbose := flag.Bool("v", false, "verbose tsnet logs")
 	parentStdin := flag.Bool("parent-stdin", false, "exit when the parent closes stdin")
 	flag.Parse()
@@ -125,6 +126,7 @@ func main() {
 					relaysStarted = true
 					startRelays(s, relays, *targetIP)
 					out("READY ip=%s hostname=%s", ips[0], *hostname)
+					go probeTargetConnectivity(s, *probeTarget)
 				}
 			} else if relaysStarted && state != "Running" {
 				relaysStarted = false
@@ -133,6 +135,18 @@ func main() {
 		}
 		time.Sleep(750 * time.Millisecond)
 	}
+}
+
+func probeTargetConnectivity(s *tsnet.Server, target string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := s.Dial(ctx, "tcp", target)
+	if err != nil {
+		out("PROBE_ERROR target=%s error=%q", target, err.Error())
+		return
+	}
+	_ = c.Close()
+	out("PROBE_OK target=%s", target)
 }
 
 func parseRelays(text string) []relaySpec {

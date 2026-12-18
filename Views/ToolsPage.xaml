@@ -33,8 +33,6 @@
                             <FontIcon Glyph="&#xE774;" FontSize="20" Foreground="White"/>
                             <TextBlock Text="客户端代理" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
                         </StackPanel>
-                        <TextBlock Text="优先使用本机官方 Tailscale；未安装时使用 Manager 内嵌轻量 tsnet 用户态客户端，无需管理员或系统服务。"
-                                   Foreground="#EAF2FF" FontSize="13" TextWrapping="Wrap"/>
                         <TextBlock x:Name="ProxyHeroText" Text="读取客户端状态…" Foreground="#BFDBFE"
                                    FontSize="12"/>
                     </StackPanel>
@@ -58,8 +56,6 @@
                             </Border>
                             <StackPanel>
                                 <TextBlock Text="客户端代理" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock Text="系统 Tailscale 优先 · 内嵌 tsnet 兜底" FontSize="12"
-                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                             </StackPanel>
                         </StackPanel>
                         <Border Grid.Column="1" Padding="10,5" CornerRadius="12" Background="#1F0F766E">
@@ -78,12 +74,6 @@
                             <TextBlock x:Name="ProxyLoginText" Text="Headscale：https://ily.lsfstudio.top:10226"
                                        FontSize="12" TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <TextBlock x:Name="ProxyDnsText" Text="DNS 覆盖：ce.lsfstudio.top → 100.64.0.1"
-                                       FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <TextBlock Text="系统 Tailscale 使用 tailscale login；内嵌客户端使用 tsnet 用户态栈并本地转发 25555/25565。两者都把 auth-id 上报服务器，经 Cookie 核验后由 Bukkit 插件 SSH 注册 Headscale。"
-                                       FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
                             <Button x:Name="ProxyEnableButton" HorizontalAlignment="Stretch"
@@ -160,8 +150,6 @@
                         <Button Grid.Column="1" Content="刷新日志" Style="{ThemeResource SubtleButtonStyle}"
                                 Click="RefreshLogClicked"/>
                     </Grid>
-                    <TextBlock Text="日志文件：%LOCALAPPDATA%\SweetPotatoClient-Manager\manager.log"
-                               FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                     <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
                              TextWrapping="Wrap" FontFamily="Cascadia Mono" FontSize="12"
                              MinHeight="200" MaxHeight="340"/>

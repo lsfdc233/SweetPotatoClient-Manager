@@ -96,16 +96,12 @@ public sealed partial class ToolsPage : Page
             ProxyDetailText.Text = embedded
                 ? "未检测到可用的系统 Tailscale；开启时将启动 Manager 内嵌的 tsnet 用户态客户端（无需安装、无需管理员）。"
                 : "未检测到系统 Tailscale，且安装目录缺少 Assets/spcm-tsnet.exe。请重新安装完整 Manager。";
-            ProxyDnsText.Text = $"DNS 覆盖：{config.ProxyDnsHost} → {AppInfo.ProxyEmbeddedHostsIp}（用户态本地转发）" +
-                                (HostsOverrideService.HasOverride(config.ProxyDnsHost) ? "（已写入）" : "（未写入）");
             ProxyHeroText.Text = embedded ? "内嵌轻量 tsnet · 无需安装 Tailscale" : "缺少内嵌轻量客户端";
             ProxyEnableButton.Content = "开启内嵌客户端代理";
             ProxyEnableButton.IsEnabled = embedded && !_proxyBusy;
             ProxyDisableButton.IsEnabled = !_proxyBusy && (_context.EmbeddedProxy != null || config.ProxyEnabled);
             return;
         }
-        ProxyDnsText.Text = $"DNS 覆盖：{config.ProxyDnsHost} → {config.ProxyDnsIp}" +
-                            (HostsOverrideService.HasOverride(config.ProxyDnsHost) ? "（已写入）" : "（未写入）");
         var sameServer = TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer);
         if (status.Connected)
         {
@@ -209,22 +205,16 @@ public sealed partial class ToolsPage : Page
 
             _context.EmbeddedProxy?.Dispose();
             _context.EmbeddedProxy = null;
-            if (config.ProxyAutoDns)
+            SetProxyInfo(InfoBarSeverity.Informational, $"Tailscale 已连接，正在验证 {AppInfo.ProxyCheckTarget} 可连接…");
+            if (!await ProxyConnectivity.WaitTcpAsync(AppInfo.ProxyCheckTarget, TimeSpan.FromSeconds(20)))
             {
-                SetProxyInfo(InfoBarSeverity.Informational, "已连接到 Headscale，正在写入本机 hosts 覆盖（可能弹出 UAC）…");
-                var hosts = await HostsOverrideService.SetAsync(config.ProxyDnsHost, config.ProxyDnsIp, true);
-                if (!hosts.Applied)
-                {
-                    ConfigStore.Update(c => c.ProxyEnabled = true);
-                    SetProxyInfo(InfoBarSeverity.Warning, "Tailscale 已连接，但 DNS 覆盖失败：" + hosts.Message);
-                    RefreshPage();
-                    return;
-                }
+                SetProxyInfo(InfoBarSeverity.Error, $"Tailscale 已连接，但 {AppInfo.ProxyCheckTarget} 不可连接。");
+                return;
             }
             ConfigStore.Update(c => c.ProxyEnabled = true);
             var final = await _context.Tailscale.GetStatusAsync();
             SetProxyInfo(InfoBarSeverity.Success,
-                $"客户端代理已开启：{final.HostName} · {final.FirstAddress} · {config.ProxyDnsHost} → {config.ProxyDnsIp}");
+                $"客户端代理已开启：{final.HostName} · {final.FirstAddress} · {AppInfo.ProxyCheckTarget} 可连接");
             _context.AddLog($"客户端代理已开启：{final.HostName} / {final.FirstAddress} / Headscale={config.ProxyLoginServer}");
         }
         catch (Exception ex)
@@ -308,25 +298,19 @@ public sealed partial class ToolsPage : Page
             }
 
             var current = ConfigStore.Current;
-            if (current.ProxyAutoDns)
+            SetProxyInfo(InfoBarSeverity.Informational, $"内嵌客户端已连接，正在验证 {AppInfo.ProxyCheckTarget} 可连接…");
+            if (!await attempt.WaitForProbeAsync(TimeSpan.FromSeconds(25)))
             {
-                SetProxyInfo(InfoBarSeverity.Informational, "内嵌客户端已连接，正在写入 hosts 覆盖（可能弹出 UAC）…");
-                var hosts = await HostsOverrideService.SetAsync(current.ProxyDnsHost, AppInfo.ProxyEmbeddedHostsIp, true);
-                if (!hosts.Applied)
-                {
-                    ConfigStore.Update(c => c.ProxyEnabled = true);
-                    SetProxyInfo(InfoBarSeverity.Warning,
-                        "内嵌客户端已连接，但 DNS 覆盖失败：" + hosts.Message + "（可稍后重试或用 UAC 允许）");
-                    _context.EmbeddedProxy = attempt;
-                    attempt = null;
-                    return;
-                }
+                var detail = string.IsNullOrWhiteSpace(attempt.ProbeError) ? "" : "（" + attempt.ProbeError + "）";
+                SetProxyInfo(InfoBarSeverity.Error,
+                    $"内嵌客户端已连接，但 {AppInfo.ProxyCheckTarget} 不可连接{detail}。");
+                return;
             }
             _context.EmbeddedProxy = attempt;
             attempt = null;
             ConfigStore.Update(c => c.ProxyEnabled = true);
             SetProxyInfo(InfoBarSeverity.Success,
-                $"内嵌客户端代理已开启：{readyIp} · {current.ProxyDnsHost} → {AppInfo.ProxyEmbeddedHostsIp} · 本地转发 {current.ProxyEmbeddedRelays}");
+                $"内嵌客户端代理已开启：{readyIp} · {AppInfo.ProxyCheckTarget} 可连接 · 本地转发 {current.ProxyEmbeddedRelays}");
             _context.AddLog($"内嵌客户端代理已开启：{readyIp} / Headscale={current.ProxyLoginServer} / relays={current.ProxyEmbeddedRelays}");
         }
         finally
@@ -341,19 +325,13 @@ public sealed partial class ToolsPage : Page
         _proxyBusy = true;
         try
         {
-            var config = ConfigStore.Current;
-            var hosts = await HostsOverrideService.SetAsync(config.ProxyDnsHost, config.ProxyDnsIp, false);
             var hadEmbedded = _context.EmbeddedProxy != null;
             _context.EmbeddedProxy?.Dispose();
             _context.EmbeddedProxy = null;
             ConfigStore.Update(c => c.ProxyEnabled = false);
-            SetProxyInfo(hosts.Applied ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
-                hosts.Applied
-                    ? (hadEmbedded
-                        ? "内嵌客户端已停止，hosts 覆盖已移除。"
-                        : "客户端代理已关闭，hosts 覆盖已移除。Tailscale 连接保持不变。")
-                    : hosts.Message);
-            _context.AddLog("客户端代理关闭：" + hosts.Message);
+            SetProxyInfo(InfoBarSeverity.Success,
+                hadEmbedded ? "内嵌客户端已停止，隧道已关闭。" : "客户端代理已关闭，Tailscale 连接保持不变。");
+            _context.AddLog("客户端代理关闭：" + (hadEmbedded ? "内嵌客户端" : "系统 Tailscale"));
         }
         catch (Exception ex)
         {

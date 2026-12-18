@@ -2,8 +2,8 @@
 
 本目录是 **SweetPotatoClient-Manager**（WinUI 3 / C# 原生管理器）的当前技术文档、更新日志和开发规则。
 
-> 当前版本：`v0.3.2-03222`  
-> 代码基线：`main` + v0.3.2-03222（文档提交后 HEAD 会前进）
+> 当前版本：`v0.3.2-03233`  
+> 代码基线：`main` + v0.3.2-03233（文档提交后 HEAD 会前进）
 > 最后整理：2026-12-18
 
 ## 1. 文档索引
@@ -12,7 +12,7 @@
 |---|---|---|
 | [technical.md](technical.md) | 架构、启动流程、配置、安装/更新/恢复、仓库 API、构建与安装包 | 接手开发、排查问题 |
 | [server-auth.md](server-auth.md) | SweetPotato 登录服务器：初始化、启动上报、AuthMe、Cookie、MySQL 与 TLS | 前后端联调、排障 |
-| [client-proxy.md](client-proxy.md) | 客户端代理：外部 Tailscale/Headscale 编排、SSH 注册、hosts 覆盖与安全边界 | 客户端/服务端联调 |
+| [client-proxy.md](client-proxy.md) | 客户端代理：系统 Tailscale / 内嵌 tsnet、SSH 注册、隧道与 100.64.0.1:25565 探测 | 客户端/服务端联调 |
 | [changelog.md](changelog.md) | `v0.0.8-00802` → `v0.2.5-02500` 的逐版本变更 | 发布、回滚、追问题 |
 | [development-rules.md](development-rules.md) | 版本号、Tag、提交、源码约定、构建/签名、测试与文档规则 | 所有开发者 |
 | [handoff.md](handoff.md) | 当前部署、产物哈希、已验证事实、未完成事项 | 接手/新会话 |

@@ -23,8 +23,6 @@ public sealed class AppConfig
     public string ServerCertificateSha256 { get; set; } = AppInfo.ServerCertificateSha256;
     public string ProxyLoginServer { get; set; } = AppInfo.ProxyLoginServer;
     public bool ProxyEnabled { get; set; }
-    public bool ProxyAutoDns { get; set; } = true;
-    public string ProxyDnsHost { get; set; } = AppInfo.ProxyDnsHost;
     public string ProxyDnsIp { get; set; } = AppInfo.ProxyDnsIp;
     public string ProxyEmbeddedRelays { get; set; } = AppInfo.ProxyEmbeddedRelays;
     public bool ProxyPreferEmbedded { get; set; }
@@ -180,8 +178,6 @@ public static class ConfigStore
             DeviceId = Guid.NewGuid().ToString("N"),
             ServerCertificateSha256 = AppInfo.ServerCertificateSha256,
             ProxyLoginServer = AppInfo.ProxyLoginServer,
-            ProxyAutoDns = true,
-            ProxyDnsHost = AppInfo.ProxyDnsHost,
             ProxyDnsIp = AppInfo.ProxyDnsIp,
             ProxyEmbeddedRelays = AppInfo.ProxyEmbeddedRelays,
         };
@@ -218,7 +214,6 @@ public static class ConfigStore
         config.ServerCookieExpiresAt = config.ServerCookieExpiresAt?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(config.ProxyLoginServer)) config.ProxyLoginServer = AppInfo.ProxyLoginServer;
         else config.ProxyLoginServer = config.ProxyLoginServer.Trim().TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(config.ProxyDnsHost)) config.ProxyDnsHost = AppInfo.ProxyDnsHost;
         if (string.IsNullOrWhiteSpace(config.ProxyDnsIp)) config.ProxyDnsIp = AppInfo.ProxyDnsIp;
         if (string.IsNullOrWhiteSpace(config.ProxyEmbeddedRelays))
             config.ProxyEmbeddedRelays = AppInfo.ProxyEmbeddedRelays;

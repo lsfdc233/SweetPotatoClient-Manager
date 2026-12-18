@@ -4,7 +4,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-> **[v0.3.2-03222](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.2-03222)** · 下载 Windows x64 便携 ZIP 或安装包；安装包输出为 `神秘红薯管理器 v0.3.2-03222.exe`。
+> **[v0.3.2-03233](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.2-03233)** · 下载 Windows x64 便携 ZIP 或安装包；安装包输出为 `神秘红薯管理器 v0.3.2-03233.exe`。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
@@ -173,7 +173,7 @@ dotnet run --project Tests/Updates.Tests.csproj
 输出示例：
 
 ```text
-神秘红薯管理器 v0.3.2-03222.exe
+神秘红薯管理器 v0.3.2-03233.exe
 ```
 
 安装包文件名由版本号动态生成。

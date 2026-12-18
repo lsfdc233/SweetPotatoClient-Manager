@@ -49,8 +49,6 @@
                                 <TextBlock Text="·" Foreground="#EAF2FF" FontSize="13"/>
                                 <TextBlock x:Name="MemoryText" Text="内存：4096 MB" Foreground="#EAF2FF" FontSize="13"/>
                             </StackPanel>
-                            <TextBlock Text="只启动当前配置的 SweetPotatoClient 整合包，不扫描其他 Minecraft 实例。"
-                                       Foreground="#DCE9FF" FontSize="12" TextWrapping="Wrap"/>
                             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0" VerticalAlignment="Center">
                                 <Button x:Name="LaunchButton" Background="White" Foreground="#103B78"
                                         RequestedTheme="Light" FontWeight="SemiBold" MinHeight="42" MinWidth="144"

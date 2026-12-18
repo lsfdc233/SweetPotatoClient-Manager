@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -61,6 +62,8 @@ public sealed class EmbeddedScaleAttempt : IDisposable
     private readonly object _sync = new();
     private readonly HashSet<int> _relayOk = new();
     private readonly List<string> _relayErrors = new();
+    private bool _probeOk;
+    private string _probeError = "";
     private bool _disposed;
 
     public EmbeddedScaleAttempt(string executable, string controlUrl, string stateDir, string hostname,
@@ -85,6 +88,7 @@ public sealed class EmbeddedScaleAttempt : IDisposable
                      "-hostname", hostname,
                      "-target-ip", targetIp,
                      "-relays", relays,
+                     "-probe-target", AppInfo.ProxyCheckTarget,
                      "-parent-stdin",
                  })
             info.ArgumentList.Add(arg);
@@ -122,6 +126,27 @@ public sealed class EmbeddedScaleAttempt : IDisposable
                        (_relayErrors.Count > 0 ? " errors=" + string.Join("; ", _relayErrors.TakeLast(3)) : "");
             }
         }
+    }
+
+    public async Task<bool> WaitForProbeAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until && !cancellationToken.IsCancellationRequested)
+        {
+            lock (_sync)
+            {
+                if (_probeOk) return true;
+                if (!string.IsNullOrEmpty(_probeError)) return false;
+            }
+            if (HasExited) return false;
+            await Task.Delay(200, cancellationToken);
+        }
+        return false;
+    }
+
+    public string ProbeError
+    {
+        get { lock (_sync) return _probeError; }
     }
 
     public async Task<(string? AuthId, string? ReadyIp)> WaitForStartAsync(TimeSpan timeout,
@@ -178,6 +203,9 @@ public sealed class EmbeddedScaleAttempt : IDisposable
                     }
                     foreach (Match match in Regex.Matches(line, @"READY ip=([^\s]+)"))
                         _readyIp.TrySetResult(match.Groups[1].Value);
+                    if (line.StartsWith("PROBE_OK ", StringComparison.Ordinal)) _probeOk = true;
+                    if (line.StartsWith("PROBE_ERROR ", StringComparison.Ordinal) && _probeError.Length == 0)
+                        _probeError = line.Trim();
                 }
                 if (AuthIdPattern.Match(line) is { Success: true } auth)
                     _authId.TrySetResult(auth.Value);
@@ -200,5 +228,34 @@ public sealed class EmbeddedScaleAttempt : IDisposable
         }
         catch { }
         _process.Dispose();
+    }
+}
+
+public static class ProxyConnectivity
+{
+    public static async Task<bool> WaitTcpAsync(string target, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var split = target.LastIndexOf(':');
+        if (split <= 0 || !int.TryParse(target[(split + 1)..], out var port)) return false;
+        var host = target[..split].Trim('[', ']');
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                using var client = new TcpClient();
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                connectCts.CancelAfter(TimeSpan.FromSeconds(3));
+                await client.ConnectAsync(host, port, connectCts.Token);
+                if (client.Connected) return true;
+            }
+            catch
+            {
+                // 重试直到超时；Tailscale 连接建立后的路由收敛可能稍慢
+            }
+            try { await Task.Delay(500, cancellationToken); } catch { return false; }
+        }
+        return false;
     }
 }
