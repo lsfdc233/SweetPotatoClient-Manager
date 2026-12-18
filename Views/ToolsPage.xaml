@@ -33,7 +33,7 @@
                             <FontIcon Glyph="&#xE774;" FontSize="20" Foreground="White"/>
                             <TextBlock Text="客户端代理" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
                         </StackPanel>
-                        <TextBlock Text="通过本机官方 Tailscale 客户端接入 Headscale；Manager 不内置、不打包 Tailscale。"
+                        <TextBlock Text="优先使用本机官方 Tailscale；未安装时使用 Manager 内嵌轻量 tsnet 用户态客户端，无需管理员或系统服务。"
                                    Foreground="#EAF2FF" FontSize="13" TextWrapping="Wrap"/>
                         <TextBlock x:Name="ProxyHeroText" Text="读取客户端状态…" Foreground="#BFDBFE"
                                    FontSize="12"/>
@@ -58,7 +58,7 @@
                             </Border>
                             <StackPanel>
                                 <TextBlock Text="客户端代理" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock Text="Tailscale / Headscale 外部客户端编排" FontSize="12"
+                                <TextBlock Text="系统 Tailscale 优先 · 内嵌 tsnet 兜底" FontSize="12"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                             </StackPanel>
                         </StackPanel>
@@ -81,7 +81,7 @@
                             <TextBlock x:Name="ProxyDnsText" Text="DNS 覆盖：ce.lsfstudio.top → 100.64.0.1"
                                        FontSize="12" TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <TextBlock Text="开启时会运行官方 tailscale login 获取 auth-id，经登录服务器核验 Cookie 后由 Bukkit 插件 SSH 到 Headscale 完成用户/设备注册；随后确认连接并写入 hosts。"
+                            <TextBlock Text="系统 Tailscale 使用 tailscale login；内嵌客户端使用 tsnet 用户态栈并本地转发 25555/25565。两者都把 auth-id 上报服务器，经 Cookie 核验后由 Bukkit 插件 SSH 注册 Headscale。"
                                        FontSize="12" TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                         </StackPanel>
@@ -95,7 +95,7 @@
                             </Button>
                             <Button x:Name="ProxyDisableButton" Content="关闭并恢复 DNS"
                                     HorizontalAlignment="Stretch" Click="ProxyDisableClicked"/>
-                            <Button x:Name="ProxyInstallButton" Content="安装 Tailscale 客户端"
+                            <Button x:Name="ProxyInstallButton" Content="安装官方 Tailscale（可选）"
                                     HorizontalAlignment="Stretch" Click="ProxyInstallClicked"
                                     Visibility="Collapsed"/>
                         </StackPanel>

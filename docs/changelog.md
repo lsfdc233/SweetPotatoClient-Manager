@@ -3,6 +3,18 @@
 > 当前版本文档。`≤ v0.0.7-00731` 的旧 Java 更新器日志见
 > [old-version/changelog.md](old-version/changelog.md)。
 
+## v0.3.2-03222 · 内嵌轻量 tsnet 客户端
+
+- 玩家端不再要求安装官方 Tailscale。Manager 内置 `spcm-tsnet.exe`，基于 `tailscale.com/tsnet` 用户态网络栈。
+- 客户端代理决策：有可用系统 Tailscale 时使用官方 CLI；否则启动内嵌客户端。
+- 内嵌客户端输出 `hskey-authreq-...`，经同一 Bukkit `proxy/register` 接口验证 Cookie 后由 SSH 注册到 Headscale。
+- tsnet 不创建 TUN/系统服务；运行在用户态，通过本机回环转发 `25555→25555`、`25565→25565` 到 `100.64.0.1`，内嵌模式 hosts 覆盖到 `127.0.0.1`。
+- 系统 Tailscale 模式仍使用 hosts `ce.lsfstudio.top → 100.64.0.1`。
+- 新增 `proxyEmbeddedRelays`、`proxyPreferEmbedded` 配置；支持 `local=remote` 端口映射。
+- 关闭代理/退出 Manager 会结束内嵌 relay；Manager 开启期间 relay 才可用。
+- 内嵌 helper 源码 `Native/spcm-tsnet/main.go`，构建脚本 `Native/build-spcm-tsnet.ps1`，Tailscale BSD-3-Clause 许可随包附带。
+- 版本 `v0.3.2-03222`。
+
 ## v0.3.1-03118 · 客户端代理与四页 UI 重构
 
 - 启动、安装、工具、关于四页按首页视觉体系重构：深色 Hero、图片背景、卡片、图标、12/14/16 字号层级和 WinUI 主题资源。

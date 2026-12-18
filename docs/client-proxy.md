@@ -1,15 +1,18 @@
 # 客户端代理（Tailscale / Headscale）
 
-## 设计原则
+## 两种模式
 
-**Manager 不内置、不打入安装包、不作为二进制分发 Tailscale。**
+v0.3.2 起优先使用系统 Tailscale，没有可用系统客户端时使用 Manager 随包分发的轻量 tsnet 用户态客户端。
 
-Tailscale 是系统级网络客户端，包含服务、虚拟网卡、控制协议和系统 DNS 交互；把它嵌入 WinUI 进程既增加更新/签名负担，也容易造成“两个 Tailscale”冲突。Manager 只做**外部客户端编排器**：
+### system 模式
+
+条件：本机安装官方 Tailscale for Windows，服务可用。
 
 ```text
 Manager（工具页）
-  → 调用本机官方 tailscale.exe
-  → 读取 tailscale login 的 auth-id
+  → 调用本机 tailscale.exe
+  → tailscale login --login-server=https://ily.lsfstudio.top:10226
+  → 读取 hskey-authreq-...
   → 携带玩家名 + 登录 Cookie 上报 Bukkit
 Bukkit 插件
   → 验证 Cookie
@@ -19,92 +22,89 @@ Bukkit 插件
 Manager
   → 再查 tailscale status
   → 确认 BackendState=Running、IP 存在、ControlURL 为目标 Headscale
-  → 在本机 hosts 写入 ce.lsfstudio.top → 100.64.0.1
+  → hosts: ce.lsfstudio.top → 100.64.0.1
 ```
 
-目标登录服务器默认：
+### embedded 模式
+
+条件：系统 Tailscale 未安装或服务不可用，或配置 `proxyPreferEmbedded: true`。
 
 ```text
-https://ily.lsfstudio.top:10226
+Manager
+  → 启动 Assets/spcm-tsnet.exe（tailscale.com/tsnet 用户态客户端）
+  → 输出 AUTH_URL（hskey-authreq-...）
+  → 携带玩家名 + Cookie + auth-id 上报 /api/v1/proxy/register
+Bukkit 插件
+  → 验证 Cookie → SSH Headscale → 创建用户 → auth register
+tsnet
+  → 进入 Running，获得 100.64.x.x
+  → 建立本机回环 relay
+Manager
+  → 确认 READY 与所有 relay 成功
+  → hosts: ce.lsfstudio.top → 127.0.0.1
 ```
 
-等效命令：
-
-```powershell
-tailscale login --login-server=https://ily.lsfstudio.top:10226
-```
-
-## 前置条件
-
-- 本机已安装官方 Tailscale for Windows，且 `Tailscale` 系统服务正在运行。
-- 可以从本机访问 Headscale 控制服务器。
-- Manager 已登录 SweetPotato 登录服务器（有有效 Cookie）。
-
-当前检测路径：
+默认转发：
 
 ```text
-C:\Program Files\Tailscale\tailscale.exe
+127.0.0.1:25555 → 100.64.0.1:25555
+127.0.0.1:25565 → 100.64.0.1:25565
 ```
 
-同时在 `PATH` 中查找。未安装时只显示安装按钮并打开官方下载页，不自动下载/解压 Tailscale。
+**为什么不是 100.64.0.1**：tsnet 是用户态网络栈，不创建系统 TUN/路由，系统应用不能直接访问 100.64.0.1；因此用回环端口转发 + hosts 指向 127.0.0.1。系统 Tailscale 模式仍然使用 100.64.0.1。
 
-## 首次开启
+## 内嵌轻量客户端
 
-1. 工具页读取 `tailscale status --json` 与 `tailscale debug prefs`。
-2. 若已经连接且 `ControlURL == proxyLoginServer`：
-   - 不重复登录；
-   - 直接确认 IP，进入 DNS 覆盖。
-3. 否则启动 `tailscale login --login-server=<proxyLoginServer>`。
-4. 从 CLI 输出/注册 URL 中解析 `hskey-authreq-…`。
-5. 调用 `POST /api/v1/proxy/register`：
+- 源码 [`Native/spcm-tsnet/main.go`](../Native/spcm-tsnet/main.go)
+- 构建脚本 [`Native/build-spcm-tsnet.ps1`](../Native/build-spcm-tsnet.ps1)
+- 运行时 `Assets/spcm-tsnet.exe`，约 22 MB，随便携版和安装包分发
+- Go 包：`tailscale.com/tsnet`（BSD-3-Clause；许可随包 `Assets/spcm-tsnet.LICENSE.txt`）
+- 本地参考源码 `tailscale/` 只作为构建输入，已被 `.gitignore` 忽略，不提交上游仓库
+- 状态目录：`%LOCALAPPDATA%\SweetPotatoClient-Manager\proxy\tsnet\<玩家名>`
+- 使用 stdin 作为父子进程心跳：Manager 退出时 stdin 关闭，helper 自动退出
+- 首次使用：tsnet 生成 `hskey-authreq-...` 并输出 `AUTH_URL`；注册成功后自动进入 Running
+- 已有状态：再次开启直接进入 Running，无需重新注册
 
-```json
-{
-  "playerName": "LiSFeDCo_",
-  "cookie": "…",
-  "authId": "hskey-authreq-…",
-  "timestamp": "…",
-  "device": { "deviceId": "…" }
-}
+## 配置
+
+```yaml
+proxyLoginServer: https://ily.lsfstudio.top:10226
+proxyEnabled: false
+proxyAutoDns: true
+proxyDnsHost: ce.lsfstudio.top
+proxyDnsIp: 100.64.0.1
+proxyEmbeddedRelays: "25555=25555,25565=25565"
+proxyPreferEmbedded: false
 ```
 
-6. 服务端校验 Cookie 后通过 SSH 执行 Headscale CLI；成功返回 `registered`、`userName`、`userCreated`。
-7. Manager 轮询 `tailscale status --json`，确认已连接目标 Headscale。
-8. 写入 hosts：
-
-```text
-# SPCM-PROXY-BEGIN
-100.64.0.1 ce.lsfstudio.top
-# SPCM-PROXY-END
-```
-
-9. `ProxyEnabled=true` 写入 `config.yaml`。
-
-Cookie 过期时管理器会重新登录后重试注册请求。
-
-## 关闭
-
-工具页“关闭并恢复 DNS”只移除上述 hosts 标记块并设置 `ProxyEnabled=false`，**不会退出 Tailscale，也不会断开现有 Tailscale 连接**。避免误断用户的其他组网。
+- `proxyPreferEmbedded: true`：强制使用内嵌 tsnet，不调用系统 Tailscale。
+- `proxyEmbeddedRelays`：`本机端口=目标端口`，逗号分隔；必须全部监听成功才写 hosts。
+- `proxyAutoDns: false`：只建立代理，不修改 hosts。
+- 需要其他端口时自行增加映射。
 
 ## hosts 权限
 
-修改系统 hosts 需要管理员权限。Manager 本身不要求以管理员身份运行：
+修改系统 hosts 需要管理员权限：
 
-- 已是管理员：直接写 hosts，保留 `.spcm.bak` 备份并刷新 DNS。
-- 非管理员：生成一次性 PowerShell 助手，通过 `runas` 请求 UAC，只写入 Manager 标记块。
-- 用户取消 UAC：不影响 Tailscale，工具页显示 DNS 覆盖未应用；可稍后重试。
+- Manager 已是管理员：直接写 hosts、备份 `.spcm.bak` 并刷新 DNS。
+- 非管理员：生成一次性 PowerShell 助手，通过 `runas` 请求 UAC，只写 Manager 标记块。
+- 用户取消 UAC：内嵌客户端连接和 relay 保持运行，工具页显示 DNS 覆盖失败，可稍后重试。
+- 关闭代理只移除标记块；系统模式不执行 `tailscale down`；内嵌模式会结束 helper 并释放端口。
 
-## 不负责的事
+## 边界
 
+- 内嵌客户端是用户态 tsnet，不是完整系统 Tailscale。
+- 不创建 TUN/系统路由/MagicDNS/Exit Node/子网路由；只转发配置的本机端口。
+- 开启代理期间需要保持 Manager 运行；退出 Manager 会结束 relay（游戏连接也会断开）。
 - 不替代 Tailscale 登录页/浏览器认证。
-- 不管理 Headscale ACL、Exit Node、子网路由或 MagicDNS。
-- 不使用 Tailscale 官方 SaaS 登录；`--login-server` 指向指定 Headscale。
-- 不做多账户切换/注销其他设备；当前目标是本机管理员注册一台设备。
+- 不在 Manager 中保存 Headscale SSH 私钥；SSH 只在服务端插件内使用。
+- 不自动修改 Headscale ACL、Exit Node 或路由策略。
 
-## 验证
+## 实测记录
 
-- 已安装且连接到目标 Headscale：状态显示 Running/IP/控制服务器。
-- 已连接其他控制服务器：再次开启会尝试切换到目标服务器。
-- 未安装或服务停止：给出明确状态和处理入口。
-- 注册失败、Cookie 过期、Tailscale 未返回 auth-id：均给出可读错误，不写 hosts。
-- UAC 取消不会破坏 hosts 其他条目。
+- 独立 tsnet helper：首次输出 `hskey-authreq-...`；通过 Headscale 注册后进入 Running，IP 100.64.0.8。
+- Manager 全流程：AuthMe 登录 → `proxy/register` → Headscale 创建用户/注册节点 → tsnet Running → relay 成功。
+- `127.0.0.1:35555` relay 请求 `https://ce.lsfstudio.top:25555/api/v1/health` 返回 ok。
+- `127.0.0.1:35565` relay TCP 连通。
+- 关闭代理后内嵌 helper 进程结束；测试节点/用户/DB/状态已清理。
+- hosts 写入路径走 UAC，本机测试时未以管理员身份实际批准 UAC；逻辑覆盖正常路径、备份和取消。

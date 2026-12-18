@@ -4,7 +4,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-> **[v0.3.1-03118](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.1-03118)** · 下载 Windows x64 便携 ZIP 或安装包；安装包输出为 `神秘红薯管理器 v0.3.1-03118.exe`。
+> **[v0.3.2-03222](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.2-03222)** · 下载 Windows x64 便携 ZIP 或安装包；安装包输出为 `神秘红薯管理器 v0.3.2-03222.exe`。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
@@ -24,7 +24,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 | 历史与恢复 | 查看运行记录与 Mod 组合、创建配置备份、定位历史版本 |
 | 启动 | 只启动配置目录中的 SweetPotatoClient，不扫描其他 Minecraft 实例 |
 | 安装 | 安装整合包，选择现有实例，进入「更新和下载」 |
-| 工具 | 客户端代理（Tailscale/Headscale）、开发人员模式、PCL 配置、日志 |
+| 工具 | 客户端代理（系统 Tailscale / 内嵌轻量 tsnet）、开发人员模式、PCL 配置、日志 |
 | 关于 | 版本、主/备仓库、贡献者、更新检查 |
 
 启动页是 WinUI 重新设计，不复用 PCL-CE 的 Avalonia 顶栏；只复用 Minecraft 启动参数逻辑。
@@ -173,7 +173,7 @@ dotnet run --project Tests/Updates.Tests.csproj
 输出示例：
 
 ```text
-神秘红薯管理器 v0.3.1-03118.exe
+神秘红薯管理器 v0.3.2-03222.exe
 ```
 
 安装包文件名由版本号动态生成。

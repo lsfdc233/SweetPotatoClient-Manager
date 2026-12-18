@@ -154,7 +154,7 @@
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <StackPanel Spacing="6">
                     <TextBlock Text="客户端代理" FontSize="16" FontWeight="SemiBold"/>
-                    <TextBlock Text="客户端代理使用本机官方 Tailscale 客户端接入 Headscale，Manager 不内置、不打包、不分发 Tailscale 二进制。开关、状态和 DNS 覆盖在「工具」页设置。"
+                    <TextBlock Text="客户端代理优先使用本机官方 Tailscale；没有时使用 Manager 内嵌的轻量 tsnet 用户态客户端（本地回环转发，无需管理员）。开关、状态和 DNS 覆盖在「工具」页设置。"
                                TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
             </Border>

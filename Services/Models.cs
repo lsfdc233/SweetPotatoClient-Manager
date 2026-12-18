@@ -117,7 +117,7 @@ public static class AppInfo
     /// <summary>运行中的 Manager 由 ConfigStore 同步；测试/独立工具默认使用官方地址。</summary>
     public static string ActiveClientRepository { get; set; } = ClientRepositoryGit;
 
-    public const string Version = "v0.3.1-03118";
+    public const string Version = "v0.3.2-03222";
     public const string ClientRepositoryApi =
         "https://git.lsfstudio.top:21619/api/v1/repos/LiSFeDCo/SweetPotatoClient";
     public const string ClientRepositoryGit =
@@ -136,6 +136,8 @@ public static class AppInfo
     public const string ProxyLoginServer = "https://ily.lsfstudio.top:10226";
     public const string ProxyDnsHost = "ce.lsfstudio.top";
     public const string ProxyDnsIp = "100.64.0.1";
+    public const string ProxyEmbeddedHostsIp = "127.0.0.1";
+    public const string ProxyEmbeddedRelays = "25555=25555,25565=25565";
 
     /// <summary>配置中的客户端 Git 地址；兼容旧版本的 API 地址。</summary>
     public static string NormalizeClientRepository(string? value)

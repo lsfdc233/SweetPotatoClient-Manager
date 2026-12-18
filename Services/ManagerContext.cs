@@ -17,6 +17,8 @@ public sealed partial class ManagerContext
     public string? AvatarPath { get; private set; }
     public ServerLinkService ServerLink { get; } = new();
     public TailscaleService Tailscale { get; } = new();
+    public EmbeddedScaleService EmbeddedScale { get; } = new();
+    public EmbeddedScaleAttempt? EmbeddedProxy { get; set; }
 
 
     public ManagerContext(DispatcherQueue dispatcher)

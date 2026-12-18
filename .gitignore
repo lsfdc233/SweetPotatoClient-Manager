@@ -21,3 +21,7 @@ signing/password.txt
 /PCL-CE/
 
 /神秘红薯管理器*.exe
+
+# Tailscale reference source (local build input)
+/tailscale/
+

@@ -1,50 +1,48 @@
 # 当前状态与交接
 
-> 功能版本：`v0.3.1-03118`  
+> 功能版本：`v0.3.2-03222`  
 > 项目路径：`D:\lsfdc\Projects\SweetPotatoClient-Manager`  
 > 整理时间：2026-12-18
 
-## 1. v0.3.1-03118
+## 1. v0.3.2-03222
 
-- Manager 启动、安装、工具、关于四页按首页/`docs/DESIGN.md` 重构。
-- 工具页新增客户端代理（Tailscale/Headscale），Manager 只调用本机官方 Tailscale，不内置/不打包。
-- 首次启动仍为两阶段：整合包/仓库；玩家/服务器/TLS/开发人员模式。
-- 每次启动上报、AuthMe 登录/注册、Cookie 续期/过期重登录、MySQL 日志继续保留。
-- 关于页可修改登录服务器地址/TLS。
-- 服务端使用 TrustAsia 签发的 `ce.lsfstudio.top` 正式证书（插件 `spcm-tls.p12`；旧自签备份 `spcm-tls-selfsigned.bak`）。
+- 玩家端无需安装官方 Tailscale：Manager 内置 `Assets/spcm-tsnet.exe`（基于 `tailscale.com/tsnet` 的用户态轻量客户端，约 22 MB）。
+- 客户端代理选择：
+  - 有可用系统 Tailscale：使用官方 CLI + hosts `ce.lsfstudio.top → 100.64.0.1`；
+  - 否则或 `proxyPreferEmbedded=true`：使用内嵌 tsnet + 本机回环 relay + hosts `ce.lsfstudio.top → 127.0.0.1`。
+- 默认内嵌 relay：`25555=25555,25565=25565`；可通过 `proxyEmbeddedRelays` 调整。全部 relay 监听成功才写 hosts。
+- Manager 启动内嵌 helper 后解析 `hskey-authreq-...`，通过 `/api/v1/proxy/register` 上报玩家名 + Cookie；服务端插件 SSH 到 Headscale 创建用户并 `headscale auth register`。
+- 已验证 Manager 全流程：AuthMe 登录 → 内嵌节点注册（100.64.0.8）→ 本地 35555 relay 访问登录服务器健康接口 → 35565 relay TCP 连通 → 关闭代理后 helper 退出。
+- 测试 Headscale 节点/用户、AuthMe 测试账号、MySQL 测试日志、内嵌状态已清理。
+- 内嵌源码：`Native/spcm-tsnet/main.go`；构建：`Native/build-spcm-tsnet.ps1`；许可：`Assets/spcm-tsnet.LICENSE.txt`；上游 `tailscale/` 本地源码已 `.gitignore`。
 - 构建产物：
-  - `神秘红薯管理器 v0.3.1-03118.exe`：61.05 MB，SHA-256 `2046c5381362fb5d01f13a17804f29fba476dc90034be5719af9188b883f9082`
-  - `dist/SweetPotatoClient-Manager-v0.3.1-03118.zip`：87.98 MB，SHA-256 `123a6641b08b3eac6e8e425d22d5289c8adc5cfd40a7363090965b9ba665e4c7`
+  - `神秘红薯管理器 v0.3.2-03222.exe`：67.30 MB，SHA-256 `7693e9c5dcdf8ea5225adf742cc78dd64a18da7a9066bf13621a487feab807a4`
+  - `dist/SweetPotatoClient-Manager-v0.3.2-03222.zip`：96.82 MB，SHA-256 `da9c6c8beabe4db3f3c6424dcfef8de1332fa5f2b60e5a182ecea45d300c10ba`
+  - 应用目录 537 文件（含 helper 与许可），安装包签名 Valid。
 
 ## 2. 服务端插件
 
 - 源码：`D:\lsfdc\Services\神秘红薯服务器\spcm-bridge`
 - 部署：`plugins\SweetPotatoManagerBridge.jar`
-- 配置/运行时数据：`plugins\SweetPotatoManagerBridge\`
-- 监听 `0.0.0.0:25555`，TLS 使用 `spcm-tls.p12`。
-- MySQL：`sweetpotato_manager`，表 `spcm_players` / `spcm_player_logs` / `spcm_sessions`。
-- AuthMe `online-mode=false` 登录、注册；`online-mode=true` 直接签发 Cookie。
-- 代理接口 `POST /api/v1/proxy/register`：校验 Cookie，SSH 到 `81.70.182.215:213` 执行 Headscale CLI。
-- SSH 密钥源：`headscale_id_ed25519`，由插件在 SYSTEM 进程内复制为 `headscale_runtime_key` 并限制 ACL。
-- Headscale 已测试：创建用户 `SpcmProbe_` 与无效 auth-id 注册链路；测试用户/记录已清理。
+- 监听 `0.0.0.0:25555`，TLS 使用 TrustAsia 正式证书 `spcm-tls.p12`。
+- MySQL `sweetpotato_manager`；表 `spcm_players` / `spcm_player_logs` / `spcm_sessions`。
+- `/api/v1/proxy/register` 验证 Cookie 后 SSH 到 Headscale（`81.70.182.215:213`），执行用户查询/创建、设备注册。
+- SSH 源密钥 `headscale_id_ed25519`，插件运行时生成 SYSTEM 专用副本 `headscale_runtime_key`。
+- 管理员命令：`spcmbridge firewall`（已执行，TCP 25555 入站规则已添加）。
+- 公网 `https://ce.lsfstudio.top:25555/api/v1/health` 已用系统信任的正式证书验证返回 ok。
 
-## 3. 当前运行方式
+## 3. 运行状态
 
-- 服务器由 MCSManager 托管并自动重启，实例配置 `D:\lsfdc\Services\mcsmanager\daemon\data\InstanceConfig\106e22d11d174fcd908068ce3e4ae193.json`。
-- 当前实例 `startCommand` 使用 `./jdk-25.0.5.0.3/bin/java.exe`；为兼容已有防火墙规则，已复制一份 JDK 到同目录 `jdk-25\`。
-- 最新插件包含管理员命令：`spcmbridge firewall`（通过 RCON 执行可添加 TCP 25555 入站规则）。目标服务器当前可能仍有玩家在线，重启/执行前先 `list` 检查。
-- 重启：通过 RCON `stop` 后 MCSManager 会自动以当前实例命令重新启动；启动约 3–4 分钟。
-- 公网端点：`https://ce.lsfstudio.top:25555/api/v1/health` 已用正式证书验证返回 `ok`；公网入站规则通过 RCON `spcmbridge firewall` 由 SYSTEM 进程添加。
+- 服务器由 MCSManager 托管并自动重启；当前已加载最新插件（含代理注册与 firewall 命令）。
+- 当前系统 Tailscale 1.106.6 已连接 `https://ily.lsfstudio.top:10226`，地址 `100.64.0.1`。
+- 内嵌 tsnet 使用独立节点状态；系统 Tailscale 与内嵌模式互不覆盖。
+- 内嵌 helper 通过 stdin 与 Manager 进程绑定；Manager 退出会结束 relay，因此开启内嵌代理期间需保持 Manager 运行。
+- hosts 写入需要 UAC；当前开发机未批准写入测试，但系统模式下由 `HostsOverrideService` 支持管理员/非管理员 UAC 两条路径。
 
-## 4. 已发现并修复
+## 4. 待办/注意
 
-- `mods/tacz-neoforge-1.21.1-1.2.0-hotfix.jar` 是 Git LFS pointer，已用同 SHA-256 的 `.jar.disabled` 原件恢复。
-- 旧自签证书已替换为正式证书；Manager 证书校验支持系统信任链和旧自签指纹兜底。
-- `ServerLinkService` 上报/登录/代理注册均保留 Cookie 失效重登录逻辑。
-
-## 5. 待办/注意
-
-1. 服务器已加载最新插件并通过公网证书验证。
-2. Manager 便携版已构建；main、tag `v0.3.1-03118` 与 Release/便携 ZIP/安装包均已发布。
-3. 客户端代理依赖本机官方 Tailscale；hosts 写入需要 UAC。当前机器已连接 `https://ily.lsfstudio.top:10226`，IP `100.64.0.1`。
-4. 登录测试账号和代理测试用户已清理；不要提交 `signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
+1. 推送 `v0.3.2-03222` commit、tag，构建并发布 Release（便携 ZIP + 安装包）。
+2. 服务器插件源码/文档已更新；本轮未修改服务器插件 JAR 的新增需求（v0.3.2 仅 Manager 侧内嵌客户端）。
+3. hosts 覆盖首次使用需确认 UAC。
+4. 内嵌模式只转发配置端口，不提供全局系统 VPN、Exit Node、MagicDNS 或子网路由。
+5. 不要提交 `tailscale/`、`signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
