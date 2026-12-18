@@ -34,7 +34,7 @@
 - 当前实例 `startCommand` 使用 `./jdk-25.0.5.0.3/bin/java.exe`；为兼容已有防火墙规则，已复制一份 JDK 到同目录 `jdk-25\`。
 - 最新插件包含管理员命令：`spcmbridge firewall`（通过 RCON 执行可添加 TCP 25555 入站规则）。目标服务器当前可能仍有玩家在线，重启/执行前先 `list` 检查。
 - 重启：通过 RCON `stop` 后 MCSManager 会自动以当前实例命令重新启动；启动约 3–4 分钟。
-- 公网端点：`https://ce.lsfstudio.top:25555/api/v1/health`。本机/证书链测试正常；发布前如仍不通先执行插件 firewall 命令并确认路由器 TCP 25555 转发。
+- 公网端点：`https://ce.lsfstudio.top:25555/api/v1/health` 已用正式证书验证返回 `ok`；公网入站规则通过 RCON `spcmbridge firewall` 由 SYSTEM 进程添加。
 
 ## 4. 已发现并修复
 
@@ -44,8 +44,7 @@
 
 ## 5. 待办/注意
 
-1. 确认公网 `ce.lsfstudio.top:25555` 可达（若不通：路由器 TCP 25555 转发 + `spcmbridge firewall`/管理员防火墙规则）。
-2. 服务器无人时可执行正式重启，确保加载最新插件 jar。
-3. Manager 便携版已构建；发布后推送 main、tag `v0.3.1-03118` 并上传 Release/便携 ZIP/安装包。
-4. 客户端代理依赖本机官方 Tailscale；hosts 写入需要 UAC。当前机器已连接 `https://ily.lsfstudio.top:10226`，IP `100.64.0.1`。
-5. 登录测试账号和代理测试用户已清理；不要提交 `signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
+1. 服务器已加载最新插件并通过公网证书验证。
+2. Manager 便携版已构建；main、tag `v0.3.1-03118` 与 Release/便携 ZIP/安装包均已发布。
+3. 客户端代理依赖本机官方 Tailscale；hosts 写入需要 UAC。当前机器已连接 `https://ily.lsfstudio.top:10226`，IP `100.64.0.1`。
+4. 登录测试账号和代理测试用户已清理；不要提交 `signing/`、`dist/`、`PCL-CE/`、`git/` 或服务器 SSH 私钥。
