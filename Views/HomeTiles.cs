@@ -52,7 +52,7 @@ public sealed partial class OverviewPage
         switch (label)
         {
             case "服务器 Wiki": await OpenWiki(); break;
-            case "启动设置": AppServices.Navigate("launch"); break;
+        case "启动设置": AppServices.Navigate("settings"); break;
             case "检查更新": AppServices.Navigate("client"); break;
             case "历史与恢复": AppServices.Navigate("history"); break;
             case "备份配置":

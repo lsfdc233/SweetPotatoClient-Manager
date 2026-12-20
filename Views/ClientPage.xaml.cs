@@ -314,7 +314,7 @@ public sealed partial class ClientPage : Page
             await UiHelpers.ShowAsync(XamlRoot, "请核对所选变更", issue);
             return;
         }
-        if (_context.StartingGame || _context.Game is { HasExited: false })
+        if (_context.StartingGame || _context.IsGameRunning)
         {
             await UiHelpers.ShowAsync(XamlRoot, "游戏正在运行", "请先退出游戏再应用变更。");
             return;

@@ -26,7 +26,7 @@ public sealed partial class LaunchPage : Page
     private void RefreshPage()
     {
         var config = ConfigStore.Current;
-        PlayerBox.Text = _context.State.PlayerName;
+        PlayerBox.Text = string.IsNullOrWhiteSpace(config.GamePlayerName) ? _context.State.PlayerName : config.GamePlayerName;
         MemoryBox.Value = config.MemoryMb <= 0 ? 4096 : config.MemoryMb;
         PlayerAvatar.Source = UiHelpers.LoadBitmap(_context.AvatarPath);
         PlayerText.Text = "玩家：" + (string.IsNullOrWhiteSpace(_context.State.PlayerName) ? "未设置" : _context.State.PlayerName);
@@ -51,7 +51,7 @@ public sealed partial class LaunchPage : Page
         VersionTypeText.Text = _version.JsonId;
         JavaText.Text = string.IsNullOrWhiteSpace(_version.JavaPath) ? "未找到 Java" : _version.JavaPath;
         GameDirText.Text = _version.Directory;
-        LaunchButton.IsEnabled = _context.Game is not { HasExited: false };
+        LaunchButton.IsEnabled = !_context.StartingGame && !_context.IsGameRunning;
     }
 
     private void RefreshClicked(object sender, RoutedEventArgs e) => RefreshPage();
@@ -60,21 +60,26 @@ public sealed partial class LaunchPage : Page
     {
         var name = PlayerBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(name)) return;
-        await _context.SavePlayerAsync(name);
+        ConfigStore.Update(c => c.GamePlayerName = name);
         PlayerText.Text = "玩家：" + name;
         PlayerAvatar.Source = UiHelpers.LoadBitmap(_context.AvatarPath);
         PlayerBox.Text = name;
         LaunchInfo.Severity = InfoBarSeverity.Success;
-        LaunchInfo.Message = "玩家名已保存。";
+        LaunchInfo.Message = "游戏身份已保存；管理器登录身份不受影响。";
         LaunchInfo.IsOpen = true;
     }
 
     private async void LaunchClicked(object sender, RoutedEventArgs e)
     {
-        if (_context.StartingGame || _context.Game is { HasExited: false })
+        if (_context.StartingGame)
+        {
+            _context.CancelGameLaunch();
+            return;
+        }
+        if (_context.IsGameRunning)
         {
             LaunchInfo.Severity = InfoBarSeverity.Warning;
-            LaunchInfo.Message = "SweetPotatoClient 已经在运行。";
+            LaunchInfo.Message = _context.ActivateGameWindow() ? "已切换到游戏窗口。" : "游戏正在运行，但暂未找到游戏窗口。";
             LaunchInfo.IsOpen = true;
             return;
         }
@@ -95,6 +100,7 @@ public sealed partial class LaunchPage : Page
             LaunchInfo.IsOpen = true;
             return;
         }
+        ConfigStore.Update(c => c.GamePlayerName = player);
 
         LogBox.Text = "";
         LaunchInfo.Severity = InfoBarSeverity.Informational;
@@ -117,12 +123,16 @@ public sealed partial class LaunchPage : Page
 
     private void SyncLaunch()
     {
-        LaunchButton.IsEnabled = _version != null && !_context.StartingGame && _context.Game is not { HasExited: false };
+        LaunchButton.IsEnabled = _version != null && !_context.StartingGame && !_context.IsGameRunning;
+        var locked = _context.StartingGame || _context.IsGameRunning;
+        PlayerBox.IsEnabled = !locked;
+        MemoryBox.IsEnabled = !locked;
+        SaveIdentityButton.IsEnabled = !locked;
         LaunchProgress.IsActive = _context.StartingGame;
         LaunchProgress.Visibility = _context.StartingGame ? Visibility.Visible : Visibility.Collapsed;
-        if (LaunchInfo.Severity != InfoBarSeverity.Error && !_context.StartingGame && _context.Game is { HasExited: true } game)
+        if (LaunchInfo.Severity != InfoBarSeverity.Error && !_context.StartingGame && _context.LastGameMessage.Length > 0)
         {
-            LaunchInfo.Message = $"游戏进程已退出（{game.ExitCode}）";
+            LaunchInfo.Message = _context.LastGameMessage;
             LaunchInfo.Severity = InfoBarSeverity.Informational;
         }
     }
@@ -148,4 +158,6 @@ public sealed partial class LaunchPage : Page
             // 忽略资源管理器启动失败
         }
     }
+
+    private void InstallClicked(object sender, RoutedEventArgs e) => AppServices.Navigate("install");
 }

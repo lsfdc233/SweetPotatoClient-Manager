@@ -59,22 +59,47 @@
                             </StackPanel>
                         </Grid>
                     </Button>
-                    <Grid x:Name="StatusLine" Grid.Row="1" ColumnSpacing="8" Margin="2,16,0,16" VerticalAlignment="Center">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Ellipse x:Name="Light" Width="9" Height="9" Fill="#75EDBB"/>
-                        <TextBlock x:Name="Status" Grid.Column="1" Text="读取中…" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                    <Grid Grid.Row="1" Margin="2,14,0,14" MinHeight="72">
+                        <StackPanel x:Name="WelcomeStack" VerticalAlignment="Center" Spacing="5">
+                            <Grid x:Name="StatusLine" ColumnSpacing="8" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Ellipse x:Name="Light" Width="9" Height="9" Fill="#75EDBB"/>
+                                <TextBlock x:Name="Status" Grid.Column="1" Text="读取中…" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                            <TextBlock x:Name="SessionMessage" Foreground="#FFE7A8" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <StackPanel x:Name="LogPanel" Visibility="Collapsed" VerticalAlignment="Center" Spacing="1">
+                            <TextBlock x:Name="LogLine0" FontFamily="Cascadia Mono" FontSize="12" Foreground="#F4F8FF" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine1" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.86" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine2" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.68" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine3" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                        </StackPanel>
                     </Grid>
                     <StackPanel x:Name="Actions" Grid.Row="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <Button x:Name="Play" Background="White" Foreground="#103B78" RequestedTheme="Light"
-                                MinHeight="40" MinWidth="124" FontWeight="SemiBold" Click="PlayClicked">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE768;" FontSize="16"/>
-                                <TextBlock x:Name="PlayText" Text="启动游戏"/>
-                            </StackPanel>
-                        </Button>
+                        <Border Background="White" CornerRadius="10" RequestedTheme="Light">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="50"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="Play" Grid.Column="0" Background="Transparent" Foreground="#103B78"
+                                        BorderThickness="0" MinHeight="44" MinWidth="178" Padding="14,0,8,0" FontWeight="SemiBold"
+                                        Click="PlayClicked" AutomationProperties.Name="游戏启动">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                        <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="16"/>
+                                        <TextBlock x:Name="PlayText" Text="启动游戏" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="GearButton" Grid.Column="1" Background="Transparent" Foreground="#103B78"
+                                        BorderThickness="0" MinWidth="50" MinHeight="44" Padding="0"
+                                        Click="GearClicked" AutomationProperties.Name="快捷设置" ToolTipService.ToolTip="快捷设置">
+                                    <FontIcon Glyph="&#xE713;" FontSize="17"/>
+                                </Button>
+                            </Grid>
+                        </Border>
                         <Button x:Name="Updates" MinHeight="40" Background="#BA0A2855" BorderBrush="#88FFFFFF"
                                 Content="查看更新" Click="UpdatesClicked"/>
                     </StackPanel>

@@ -11,13 +11,21 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="启动" Style="{StaticResource ListPageTitle}" VerticalAlignment="Center"/>
-                <Button Grid.Column="1" Click="OpenFolderClicked" Style="{ThemeResource SubtleButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
-                        <TextBlock Text="打开客户端目录"/>
-                    </StackPanel>
-                </Button>
+                <TextBlock Text="启动设置" Style="{StaticResource ListPageTitle}" Visibility="Collapsed"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Click="InstallClicked" Style="{ThemeResource SubtleButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE896;" FontSize="15"/>
+                            <TextBlock Text="安装与修复"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Click="OpenFolderClicked" Style="{ThemeResource SubtleButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
+                            <TextBlock Text="打开客户端目录"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </Grid>
 
             <Border CornerRadius="16" Background="#193F71" RequestedTheme="Dark">
@@ -118,8 +126,8 @@
                                 <ColumnDefinition Width="150"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="5">
-                                <TextBlock Text="玩家名" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                <TextBox x:Name="PlayerBox" PlaceholderText="Minecraft 玩家名" MaxLength="32"/>
+                                <TextBlock Text="游戏身份" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                <TextBox x:Name="PlayerBox" PlaceholderText="Minecraft 游戏身份" MaxLength="16"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Spacing="5">
                                 <TextBlock Text="最大内存 (MB)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
@@ -127,7 +135,7 @@
                                            SmallChange="512" LargeChange="2048" Value="4096"/>
                             </StackPanel>
                         </Grid>
-                        <Button Content="保存玩家名" HorizontalAlignment="Left" Click="SavePlayerClicked"/>
+                        <Button x:Name="SaveIdentityButton" Content="保存游戏身份" HorizontalAlignment="Left" Click="SavePlayerClicked"/>
                     </StackPanel>
                 </Border>
             </Grid>

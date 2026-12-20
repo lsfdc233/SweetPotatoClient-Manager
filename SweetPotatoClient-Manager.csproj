@@ -18,10 +18,10 @@
     <LangVersion>latest</LangVersion>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>SweetPotatoClient-Manager</AssemblyName>
-    <Version>0.3.2</Version>
-    <FileVersion>0.3.2.0</FileVersion>
-    <AssemblyVersion>0.3.2.0</AssemblyVersion>
-    <InformationalVersion>v0.3.2-03244</InformationalVersion>
+    <Version>0.3.3</Version>
+    <FileVersion>0.3.3.0</FileVersion>
+    <AssemblyVersion>0.3.3.0</AssemblyVersion>
+    <InformationalVersion>v0.3.3-03320</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="1.8.251216001" />

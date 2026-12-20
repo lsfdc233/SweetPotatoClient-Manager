@@ -27,6 +27,10 @@ public sealed class AppConfig
     public string ProxyEmbeddedRelays { get; set; } = AppInfo.ProxyEmbeddedRelays;
     public string ProxyEmbeddedBindIp { get; set; } = AppInfo.ProxyDnsIp;
     public bool ProxyPreferEmbedded { get; set; }
+    public string GamePlayerName { get; set; } = "";
+    public string GameJavaPath { get; set; } = "";
+    public bool ProxyOnGameLaunch { get; set; }
+    public bool MinimizeOnLaunch { get; set; }
 }
 
 public static class ConfigStore
@@ -182,6 +186,7 @@ public static class ConfigStore
             ProxyDnsIp = AppInfo.ProxyDnsIp,
             ProxyEmbeddedRelays = AppInfo.ProxyEmbeddedRelays,
             ProxyEmbeddedBindIp = AppInfo.ProxyDnsIp,
+            GamePlayerName = legacyPlayer ?? "",
         };
 
         if (!string.IsNullOrWhiteSpace(config.ClientPath))
@@ -220,6 +225,9 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.ProxyEmbeddedRelays))
             config.ProxyEmbeddedRelays = AppInfo.ProxyEmbeddedRelays;
         if (string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp)) config.ProxyEmbeddedBindIp = AppInfo.ProxyDnsIp;
+        config.GamePlayerName = config.GamePlayerName?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(config.GamePlayerName)) config.GamePlayerName = config.PlayerName;
+        config.GameJavaPath = config.GameJavaPath?.Trim() ?? "";
     }
 }
 

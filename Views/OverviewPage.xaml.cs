@@ -28,6 +28,9 @@ public sealed partial class OverviewPage : Page
     private string _backup = "尚无备份";
     private bool _pendingWelcome;
     private bool _loaded;
+    private bool _hasJournal;
+    private int _shownLogVersion = -1;
+    private readonly DispatcherTimer _logTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private static string Hello => DateTime.Now.Hour switch
     {
         < 5 => "夜深了",
@@ -40,6 +43,8 @@ public sealed partial class OverviewPage : Page
     public OverviewPage()
     {
         InitializeComponent();
+        _logTimer.Tick += (_, _) => UpdateLogView();
+        InitializeQuickSettings();
         try { _home = HomeSettings.Read(SettingsPath); }
         catch (Exception ex) { Warn("首页设置读取失败：" + ex.Message); }
         Mode.SelectedIndex = _home.Crashes ? 1 : 0;
@@ -50,6 +55,7 @@ public sealed partial class OverviewPage : Page
             _loaded = true;
             _context.StateChanged += Sync;
             _context.GameChanged += GameChanged;
+            _logTimer.Start();
             ApplyStyle();
             RefreshData();
             if (_pendingWelcome) WelcomeToday();
@@ -59,6 +65,7 @@ public sealed partial class OverviewPage : Page
             _loaded = false;
             _context.StateChanged -= Sync;
             _context.GameChanged -= GameChanged;
+            _logTimer.Stop();
             StopWork();
             EndWelcome();
         };
@@ -162,7 +169,15 @@ public sealed partial class OverviewPage : Page
         else if (_work != null) { FetchNotes(_work.Token); DrawTiles(); }
     }
 
-    private bool Running => _context.Game is { HasExited: false };
+    private bool Running => _context.IsGameRunning;
+    private string GameIdentity
+    {
+        get
+        {
+            var c = ConfigStore.Current;
+            return string.IsNullOrWhiteSpace(c.GamePlayerName) ? c.PlayerName : c.GamePlayerName;
+        }
+    }
     private bool Launchable => !_context.State.Busy && !_context.StartingGame && !Running &&
         _context.State.Client.Exists && _version != null && !string.IsNullOrEmpty(_version.JavaPath) &&
         !string.IsNullOrWhiteSpace(_context.State.PlayerName);
@@ -172,18 +187,39 @@ public sealed partial class OverviewPage : Page
         var state = _context.State;
         var client = state.Client;
         var name = _context.ActiveServer;
-        var (title, action) = _context.StartingGame ? ("正在准备游戏…", "正在启动") :
-            Running ? (name == null ? "游戏运行中" : $"正在运行 · {name}", "查看启动页") :
-            state.Busy ? (state.Phase, "请稍候") :
-            !client.Exists ? (string.IsNullOrEmpty(Root) ? "尚未安装客户端" : "客户端不可用", "安装或选择") :
-            _loadingVersion ? ("正在读取启动配置", "请稍候") :
-            _version == null ? ("未找到版本文件", "选择客户端") :
-            string.IsNullOrWhiteSpace(state.PlayerName) ? ("请先设置玩家名", "设置玩家名") :
-            string.IsNullOrEmpty(_version.JavaPath) ? ("没有找到 Java", "查看启动页") : ("已就绪", "启动游戏");
+        var config = ConfigStore.Current;
+        var java = string.IsNullOrWhiteSpace(config.GameJavaPath) ? _version?.JavaPath ?? "" : config.GameJavaPath;
+        string title, action, icon;
+        if (_context.StartingGame)
+        {
+            var cancelling = _context.Phase == GameRunPhase.Cancelling;
+            title = _context.PhaseText;
+            action = cancelling ? "正在取消" : "取消启动";
+            icon = cancelling ? "\uE769" : "\uE711";
+        }
+        else if (Running)
+        {
+            title = name == null ? "游戏运行中" : $"游戏运行中 · {name}";
+            action = "返回游戏";
+            icon = "\uE72C";
+        }
+        else if (state.Busy) { title = state.Phase; action = "请稍候"; icon = "\uE769"; }
+        else if (!client.Exists) { title = string.IsNullOrEmpty(Root) ? "尚未安装客户端" : "客户端不可用"; action = "安装客户端"; icon = "\uE896"; }
+        else if (_loadingVersion) { title = "正在读取启动配置"; action = "请稍候"; icon = "\uE769"; }
+        else if (_hasJournal) { title = "上次更新中断"; action = "恢复更新"; icon = "\uE777"; }
+        else if (_version == null) { title = "启动环境不完整"; action = "修复启动环境"; icon = "\uE90F"; }
+        else if (string.IsNullOrWhiteSpace(GameIdentity)) { title = "请先设置游戏身份"; action = "设置游戏身份"; icon = "\uE77B"; }
+        else if (string.IsNullOrEmpty(java) || !File.Exists(java)) { title = "没有找到 Java"; action = "配置 Java"; icon = "\uE713"; }
+        else { title = "就绪"; action = "启动游戏"; icon = "\uE768"; }
         Status.Text = title;
         Light.Fill = Color(Launchable || Running ? 0x72efbdU : 0xffd585U);
         PlayText.Text = action;
-        Play.IsEnabled = !_context.StartingGame && !state.Busy && !_loadingVersion;
+        PlayIcon.Glyph = icon;
+        Play.IsEnabled = _context.StartingGame ? _context.Phase != GameRunPhase.Cancelling : !state.Busy && !_loadingVersion;
+        GearButton.IsEnabled = !_context.StartingGame && !Running && !state.Busy;
+        SessionMessage.Text = _context.LastGameMessage;
+        SessionMessage.Visibility = !_context.StartingGame && !Running && _context.LastGameMessage.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         Updates.Content = client.Pending > 0 ? $"查看 {client.Pending} 项更新" :
             client.LatestVersion.Length > 0 && !client.LatestVersion.Equals(client.LocalVersion, StringComparison.OrdinalIgnoreCase)
             ? "查看新发布" : "检查更新";
@@ -192,11 +228,26 @@ public sealed partial class OverviewPage : Page
 
     private void PlayClicked(object sender, RoutedEventArgs e)
     {
-        if (Running) AppServices.Navigate("launch");
-        else if (!_context.State.Client.Exists || _version == null) AppServices.Navigate("install");
-        else if (string.IsNullOrWhiteSpace(_context.State.PlayerName)) PlayerCardTapped(sender, e);
-        else if (string.IsNullOrEmpty(_version.JavaPath)) AppServices.Navigate("launch");
-        else Start(null);
+        if (_context.StartingGame)
+        {
+            _context.CancelGameLaunch();
+            UpdateActions();
+            return;
+        }
+        if (Running)
+        {
+            if (!_context.ActivateGameWindow())
+                Warn("暂未找到本次游戏窗口，请从任务栏切换回游戏。");
+            return;
+        }
+        if (!_context.State.Client.Exists) { AppServices.Navigate("settings"); return; }
+        if (_hasJournal) { AppServices.Navigate("client"); return; }
+        if (_version == null) { AppServices.Navigate("settings"); return; }
+        if (string.IsNullOrWhiteSpace(GameIdentity)) { GearClicked(sender, e); return; }
+        var config = ConfigStore.Current;
+        var java = string.IsNullOrWhiteSpace(config.GameJavaPath) ? _version.JavaPath : config.GameJavaPath;
+        if (string.IsNullOrEmpty(java) || !File.Exists(java)) { AppServices.Navigate("settings"); return; }
+        Start(null);
     }
 
     private async void Start(HomeServer? server)
@@ -204,7 +255,7 @@ public sealed partial class OverviewPage : Page
         if (!Launchable || _version == null) { Warn("请先检查玩家名、客户端和 Java，或等待当前任务完成。"); return; }
         try
         {
-            await _context.StartAsync(_version, _context.State.PlayerName, ConfigStore.Current.MemoryMb, _context.AddLog, server);
+            await _context.StartAsync(_version, GameIdentity, ConfigStore.Current.MemoryMb, _context.AddLog, server);
         }
         catch (Exception ex) { Warn("启动失败：" + ex.Message); }
     }
@@ -214,7 +265,24 @@ public sealed partial class OverviewPage : Page
     {
         UpdateActions();
         DrawTiles();
+        UpdateLogView();
         if (!_context.StartingGame && !Running) RefreshData();
+    }
+
+    private void UpdateLogView()
+    {
+        if (!_loaded) return;
+        var showLogs = _context.StartingGame || Running;
+        WelcomeStack.Visibility = showLogs ? Visibility.Collapsed : Visibility.Visible;
+        LogPanel.Visibility = showLogs ? Visibility.Visible : Visibility.Collapsed;
+        if (!showLogs) { _shownLogVersion = -1; return; }
+        if (AppServices.MainWindow is not MainWindow window || !window.IsWindowActive) return;
+        if (_shownLogVersion == _context.SessionLogVersion) return;
+        _shownLogVersion = _context.SessionLogVersion;
+        var lines = _context.SessionLogSnapshot().TakeLast(4).ToArray();
+        var boxes = new[] { LogLine0, LogLine1, LogLine2, LogLine3 };
+        for (int i = 0; i < boxes.Length; i++)
+            boxes[i].Text = i < lines.Length ? lines[i] : "";
     }
 
     private bool _loadingVersion;
@@ -231,6 +299,7 @@ public sealed partial class OverviewPage : Page
         _instance = path;
         _notesTarget = "";
         _version = null;
+        _hasJournal = false;
         _loadingVersion = _context.State.Client.Exists;
         UpdateActions();
         DrawCalendar();
@@ -243,6 +312,7 @@ public sealed partial class OverviewPage : Page
             if (ct.IsCancellationRequested) return;
             _version = version;
             _loadingVersion = false;
+            _hasJournal = new UpdateStore(path).HasJournal;
             UpdateActions();
             DrawTiles();
             var store = new UpdateStore(path);

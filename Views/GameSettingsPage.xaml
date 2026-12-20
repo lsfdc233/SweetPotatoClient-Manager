@@ -1,0 +1,21 @@
+<Page
+    x:Class="SweetPotatoManager.Views.GameSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    NavigationCacheMode="Required">
+    <Grid Padding="24,16,24,24" RowSpacing="4" MaxWidth="1360">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="游戏设置" Style="{StaticResource ListPageTitle}"/>
+        <Pivot x:Name="SettingsPivot" Grid.Row="1" SelectionChanged="PivotChanged">
+            <PivotItem Header="启动设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                <Frame x:Name="StartFrame"/>
+            </PivotItem>
+            <PivotItem Header="游戏设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                <Grid x:Name="ConfigHost" Margin="0,8,0,0"/>
+            </PivotItem>
+        </Pivot>
+    </Grid>
+</Page>

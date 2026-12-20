@@ -15,6 +15,7 @@ public sealed partial class MainWindow : Window
     private readonly ManagerContext _context;
     private bool _initialized;
     private string _currentTag = "";
+    public bool IsWindowActive { get; private set; }
 
     public MainWindow()
     {
@@ -23,6 +24,7 @@ public sealed partial class MainWindow : Window
         _context = new ManagerContext(DispatcherQueue);
         AppServices.Context = _context;
         _context.StateChanged += UpdateChrome;
+        Activated += (_, e) => IsWindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
 
         Title = "SweetPotatoClient Manager";
         PaneVersion.Text = AppInfo.Version;
@@ -486,6 +488,7 @@ public sealed partial class MainWindow : Window
 
     public void Navigate(string tag)
     {
+        if (string.Equals(tag, "launch", StringComparison.OrdinalIgnoreCase)) tag = "settings";
         var item = NavView.MenuItems
             .OfType<NavigationViewItem>()
             .FirstOrDefault(i => string.Equals(i.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
@@ -533,7 +536,8 @@ public sealed partial class MainWindow : Window
         {
             "client" => typeof(ClientPage),
             "history" => typeof(HistoryPage),
-            "launch" => typeof(LaunchPage),
+            "settings" => typeof(GameSettingsPage),
+            "launch" => typeof(GameSettingsPage),
             "install" => typeof(InstallPage),
             "tools" => typeof(ToolsPage),
             "about" => typeof(AboutPage),
