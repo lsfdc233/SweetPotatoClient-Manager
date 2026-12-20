@@ -19,11 +19,25 @@ public static class LaunchPlanning
     private static readonly Regex Placeholder = new(@"\$\{[^}]+\}", RegexOptions.Compiled);
     private static readonly Regex HexHash = new(@"^[0-9a-fA-F]{40}$", RegexOptions.Compiled);
 
+    /// <summary>离线启动的兼容入口：等价于 <see cref="LaunchAccount.Offline"/> 的账号计划。</summary>
     public static LaunchPlan Build(LaunchEnvironment env, string playerName, int memoryMb, string? configuredJavaPath,
-        string? server, string launcherVersion, CancellationToken ct = default, bool verifyAssetHashes = false)
+        string? server, string launcherVersion, CancellationToken ct = default, bool verifyAssetHashes = false) =>
+        Build(env, LaunchAccount.Offline(playerName), memoryMb, configuredJavaPath, server, launcherVersion, ct,
+            verifyAssetHashes);
+
+    /// <summary>
+    /// 生成启动计划。离线账号保持离线 UUID / accessToken=0 / user_type=legacy；
+    /// 正版与第三方使用真实档案凭据；第三方还必须准备 authlib-injector（JAR + Yggdrasil 预取元数据），
+    /// 缺少或校验失败会成为阻断性诊断，绝不伪造 Java agent 参数。
+    /// </summary>
+    public static LaunchPlan Build(LaunchEnvironment env, LaunchAccount account, int memoryMb,
+        string? configuredJavaPath, string? server, string launcherVersion, CancellationToken ct = default,
+        bool verifyAssetHashes = false, LaunchAuthlibAssets? authlib = null)
     {
         var issues = new IssueCollector();
         var diagnostics = new LaunchDiagnostics { At = DateTimeOffset.Now };
+        var identity = account ?? LaunchAccount.Offline("");
+        var playerName = (identity.Name ?? "").Trim();
         string gameDir;
         string root;
         string jsonPath;
@@ -45,7 +59,10 @@ public static class LaunchPlanning
         if (!Directory.Exists(gameDir))
             issues.Add(LaunchIssueKinds.GameDirectoryMissing, "游戏目录不存在：" + Show(root, gameDir), gameDir);
         if (string.IsNullOrWhiteSpace(playerName))
-            issues.Add(LaunchIssueKinds.PlayerNameMissing, "玩家名为空，无法生成离线 UUID", null);
+            issues.Add(LaunchIssueKinds.PlayerNameMissing,
+                LaunchAccountRules.NormalizeMode(identity.Mode) == LaunchAccountModes.Offline
+                    ? "玩家名为空，无法生成离线 UUID"
+                    : "玩家名为空，请先登录玩家身份", null);
 
         JsonObject? json = null;
         if (!File.Exists(jsonPath))
@@ -181,8 +198,129 @@ public static class LaunchPlanning
         }
         if (mainJar != null && classpathSet.Add(mainJar)) classpath.Add(mainJar);
 
-        // 参数与占位符。
-        var uuid = OfflineUuid(playerName);
+        // 参数与占位符：离线保持原规则；在线账号使用真实档案凭据；第三方额外校验并注入 authlib-injector。
+        var mode = LaunchAccountRules.NormalizeMode(identity.Mode);
+        var isOffline = mode == LaunchAccountModes.Offline;
+        var isMicrosoft = mode == LaunchAccountModes.Microsoft;
+        var isThirdParty = mode == LaunchAccountModes.ThirdParty;
+        var uuid = isOffline ? OfflineUuid(playerName) : LaunchAccountRules.NormalizeUuid(identity.Uuid);
+        var accessToken = isOffline ? "0" : (identity.AccessToken ?? "").Trim();
+        var clientToken = isThirdParty ? (identity.ClientToken ?? "").Trim() : "";
+        var userType = isOffline ? "legacy" : "msa";
+        var serverRoot = isThirdParty ? LaunchAccountRules.NormalizeServer(identity.Server) : "";
+        if (!isOffline)
+        {
+            if (uuid.Length == 0)
+                issues.Add(LaunchAuthIssueKinds.AccountUuidInvalid,
+                    isMicrosoft
+                        ? "Microsoft 档案缺少有效的 UUID（应为 32 位十六进制），请重新登录正版账号。"
+                        : "第三方档案缺少有效的 selectedProfile UUID（应为 32 位十六进制），请重新登录验证服务器。", null);
+            if (accessToken.Length == 0)
+                issues.Add(LaunchAuthIssueKinds.AccountAccessTokenMissing,
+                    isMicrosoft
+                        ? "Microsoft 档案缺少 accessToken，请重新登录正版账号。"
+                        : "第三方档案缺少 accessToken，请重新登录验证服务器。", null);
+        }
+
+        var authlibArgs = new List<string>();
+        if (isThirdParty)
+        {
+            if (serverRoot.Length == 0 || !IsHttpUrl(serverRoot))
+                issues.Add(LaunchAuthIssueKinds.AccountServerMissing,
+                    serverRoot.Length == 0
+                        ? "第三方账号缺少验证服务器地址，请重新登录。"
+                        : "第三方账号的验证服务器地址无效：" + serverRoot, null);
+            var jarOk = false;
+            var metadataOk = false;
+            if (authlib == null)
+            {
+                issues.Add(LaunchAuthIssueKinds.AuthlibJarMissing,
+                    "第三方账号需要 authlib-injector，但启动前没有准备注入文件（authlib-injector JAR）。", null);
+            }
+            else
+            {
+                var jarPath = (authlib.JarPath ?? "").Trim();
+                if (!string.IsNullOrWhiteSpace(authlib.JarErrorKind))
+                {
+                    issues.Add(authlib.JarErrorKind!, authlib.JarErrorMessage ?? "authlib-injector 不可用。",
+                        authlib.JarErrorPath);
+                }
+                else if (jarPath.Length == 0 || !File.Exists(jarPath))
+                {
+                    issues.Add(LaunchAuthIssueKinds.AuthlibJarMissing,
+                        "找不到 authlib-injector JAR：" + (jarPath.Length == 0 ? "（未配置）" : Show(root, jarPath)),
+                        jarPath.Length == 0 ? null : jarPath);
+                }
+                else
+                {
+                    try
+                    {
+                        var actualSha = Sha256(jarPath);
+                        var expectedSha = (authlib.ExpectedSha256 ?? "").Trim();
+                        if (expectedSha.Length > 0)
+                        {
+                            if (!actualSha.Equals(expectedSha, StringComparison.OrdinalIgnoreCase))
+                                issues.Add(LaunchAuthIssueKinds.AuthlibJarHashMismatch,
+                                    $"authlib-injector JAR SHA-256 不匹配：{Show(root, jarPath)}（期望 {expectedSha}，实际 {actualSha}）",
+                                    jarPath);
+                            else jarOk = ValidateAuthlibJar(issues, jarPath, root);
+                        }
+                        else if (!string.IsNullOrWhiteSpace(authlib.ActualSha256) &&
+                                 !actualSha.Equals(authlib.ActualSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            issues.Add(LaunchAuthIssueKinds.AuthlibJarHashMismatch,
+                                $"authlib-injector JAR 在准备后发生了变化：{Show(root, jarPath)}（准备时 {authlib.ActualSha256}，现在 {actualSha}）",
+                                jarPath);
+                        }
+                        else
+                        {
+                            jarOk = ValidateAuthlibJar(issues, jarPath, root);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                    {
+                        issues.Add(LaunchAuthIssueKinds.AuthlibJarUnreadable,
+                            "无法读取 authlib-injector JAR：" + Show(root, jarPath) + "（" + ex.Message + "）", jarPath);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(authlib.MetadataErrorKind))
+                {
+                    issues.Add(authlib.MetadataErrorKind!, authlib.MetadataErrorMessage ?? "获取 Yggdrasil 预取元数据失败。",
+                        null);
+                }
+                else if (string.IsNullOrWhiteSpace(authlib.PrefetchedBase64))
+                {
+                    issues.Add(LaunchAuthIssueKinds.AuthlibMetadataMissing,
+                        "缺少 Yggdrasil 预取元数据（-Dauthlibinjector.yggdrasil.prefetched），无法为第三方账号注入登录。",
+                        null);
+                }
+                else if (!YggdrasilPrefetch.IsValid(authlib.PrefetchedBase64))
+                {
+                    issues.Add(LaunchAuthIssueKinds.AuthlibMetadataInvalid,
+                        "Yggdrasil 预取元数据无效：应为验证服务器根元数据 JSON 的 base64。", null);
+                }
+                else if (serverRoot.Length > 0 &&
+                         !string.Equals(LaunchAccountRules.NormalizeServer(authlib.Server), serverRoot,
+                             StringComparison.OrdinalIgnoreCase))
+                {
+                    issues.Add(LaunchAuthIssueKinds.AuthlibMetadataInvalid,
+                        "Yggdrasil 预取元数据对应的验证服务器与账号不一致，请重新登录或刷新玩家名。", null);
+                }
+                else
+                {
+                    metadataOk = true;
+                }
+            }
+
+            if (jarOk && metadataOk && serverRoot.Length > 0)
+            {
+                authlibArgs.Add($"-javaagent:{(authlib!.JarPath ?? "").Trim()}={serverRoot}");
+                authlibArgs.Add("-Dauthlibinjector.side=client");
+                authlibArgs.Add("-Dauthlibinjector.yggdrasil.prefetched=" + authlib.PrefetchedBase64.Trim());
+            }
+        }
+
         var placeholders = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["auth_player_name"] = playerName,
@@ -191,11 +329,15 @@ public static class LaunchPlanning
             ["assets_root"] = assetsDir,
             ["assets_index_name"] = assetsIndex,
             ["auth_uuid"] = uuid,
-            ["auth_access_token"] = "0",
-            ["auth_session"] = "0",
+            ["auth_access_token"] = accessToken,
+            ["access_token"] = accessToken,
+            ["auth_session"] = accessToken,
             ["clientid"] = "",
             ["auth_xuid"] = "",
-            ["user_type"] = "legacy",
+            ["user_type"] = userType,
+            ["client_token"] = clientToken,
+            ["clientToken"] = clientToken,
+            ["auth_client_token"] = clientToken,
             ["version_type"] = Text(json["type"]) ?? "release",
             ["natives_directory"] = nativesDir,
             ["launcher_name"] = "SweetPotatoClient-Manager",
@@ -219,6 +361,7 @@ public static class LaunchPlanning
             templates.Add("${classpath}");
         }
         var args = ReplaceArgs(templates, placeholders, unresolved);
+        if (authlibArgs.Count > 0) args.InsertRange(0, authlibArgs);
         if (!args.Any(a => a.StartsWith("-Xmx", StringComparison.OrdinalIgnoreCase)))
         {
             args.Add("-Xmx" + Math.Max(512, memoryMb) + "m");
@@ -233,8 +376,13 @@ public static class LaunchPlanning
         if (!args.Contains("--gameDir")) { args.Add("--gameDir"); args.Add(gameDir); }
         if (!args.Contains("--username")) { args.Add("--username"); args.Add(playerName); }
         if (!args.Contains("--uuid")) { args.Add("--uuid"); args.Add(uuid); }
-        if (!args.Contains("--accessToken")) { args.Add("--accessToken"); args.Add("0"); }
-        if (!args.Contains("--userType")) { args.Add("--userType"); args.Add("legacy"); }
+        if (!args.Contains("--accessToken")) { args.Add("--accessToken"); args.Add(accessToken); }
+        if (!args.Contains("--userType")) { args.Add("--userType"); args.Add(userType); }
+        if (isThirdParty && clientToken.Length > 0 && !args.Contains("--clientToken"))
+        {
+            args.Add("--clientToken");
+            args.Add(clientToken);
+        }
         if (!args.Contains("--versionType")) { args.Add("--versionType"); args.Add(Text(json["type"]) ?? "release"); }
         if (!args.Contains("--assetsDir")) { args.Add("--assetsDir"); args.Add(assetsDir); }
         if (!args.Contains("--assetIndex")) { args.Add("--assetIndex"); args.Add(assetsIndex); }
@@ -324,7 +472,7 @@ public static class LaunchPlanning
                 var first = blocking[0];
                 diagnostics.FailureKind = first.Kind;
                 diagnostics.FailureDetail = string.Join("\n", blocking.Select(x => x.Message));
-                var title = LaunchFailureTitles.TitleFor(first.Kind);
+                var title = FailureTitle(first.Kind);
                 diagnostics.FailureLabel = "启动前检查未通过（未创建 Java 进程）：" + title +
                     (string.IsNullOrWhiteSpace(first.Message) ? "" : " · " + Clip(first.Message, 180)) +
                     (blocking.Count > 1 ? $"（共 {blocking.Count} 项）" : "");
@@ -364,6 +512,21 @@ public static class LaunchPlanning
         };
     }
 
+    private static string FailureTitle(string kind) => kind switch
+    {
+        LaunchAuthIssueKinds.AccountUuidInvalid or LaunchAuthIssueKinds.AccountAccessTokenMissing or
+            LaunchAuthIssueKinds.AccountServerMissing => "玩家登录凭据无效",
+        LaunchAuthIssueKinds.AuthlibConfigInvalid => "authlib-injector 配置无效",
+        LaunchAuthIssueKinds.AuthlibJarMissing => "缺少 authlib-injector JAR",
+        LaunchAuthIssueKinds.AuthlibJarInvalid => "authlib-injector JAR 无效",
+        LaunchAuthIssueKinds.AuthlibJarHashMismatch => "authlib-injector JAR 校验失败",
+        LaunchAuthIssueKinds.AuthlibJarUnreadable => "无法读取 authlib-injector JAR",
+        LaunchAuthIssueKinds.AuthlibJarDownloadFailed => "authlib-injector 下载失败",
+        LaunchAuthIssueKinds.AuthlibMetadataMissing or LaunchAuthIssueKinds.AuthlibMetadataInvalid =>
+            "第三方登录元数据缺失或无效",
+        _ => LaunchFailureTitles.TitleFor(kind),
+    };
+
     private static LaunchParameters BuildParameters(List<string> jvmArgs, List<string> gameArgs, string mainClass,
         int memoryMb, List<string> classpath, List<string> modulePath)
     {
@@ -391,6 +554,15 @@ public static class LaunchPlanning
         for (var i = 0; i < list.Count; i++)
         {
             var arg = list[i];
+            const string prefetchedPrefix = "-Dauthlibinjector.yggdrasil.prefetched=";
+            if (arg.StartsWith(prefetchedPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                // 预取元数据可达数 KB（base64 JSON），诊断只保留长度与摘要，避免历史记录膨胀。
+                var value = arg[prefetchedPrefix.Length..];
+                yield return prefetchedPrefix +
+                             $"<prefetched:{value.Length}:{Digest([value])[..8]}>";
+                continue;
+            }
             if ((arg is "-cp" or "-classpath" or "--class-path") && i + 1 < list.Count)
             {
                 yield return arg;
@@ -830,6 +1002,35 @@ public static class LaunchPlanning
         hash[6] = (byte)((hash[6] & 0x0f) | 0x30);
         hash[8] = (byte)((hash[8] & 0x3f) | 0x80);
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static bool ValidateAuthlibJar(IssueCollector issues, string jarPath, string root)
+    {
+        string? invalid;
+        try
+        {
+            invalid = AuthlibInjectorInspector.ValidateJarFile(jarPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            issues.Add(LaunchAuthIssueKinds.AuthlibJarUnreadable,
+                "无法读取 authlib-injector JAR：" + Show(root, jarPath) + "（" + ex.Message + "）", jarPath);
+            return false;
+        }
+        if (invalid == null) return true;
+        issues.Add(LaunchAuthIssueKinds.AuthlibJarInvalid,
+            "authlib-injector JAR 无效：" + Show(root, jarPath) + "（" + invalid + "）", jarPath);
+        return false;
+    }
+
+    private static bool IsHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    private static string Sha256(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     private static string Sha1(string path)

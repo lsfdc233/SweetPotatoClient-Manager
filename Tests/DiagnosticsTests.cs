@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -165,6 +167,302 @@ internal static class DiagnosticsTests
             missingJava.Diagnostics.Issues.Any(x => x.Kind == LaunchIssueKinds.JavaMissing),
             "a missing configured java fails preflight without fallback");
 
+        // ---------------- 启动账号：真实凭据、authlib-injector 与诊断脱敏 ----------------
+        static string ArgValue(IEnumerable<string> args, string flag)
+        {
+            var list = args.ToList();
+            var index = list.IndexOf(flag);
+            return index >= 0 && index + 1 < list.Count ? list[index + 1] : "";
+        }
+        static string TestOfflineUuid(string name)
+        {
+            var hash = MD5.HashData(Encoding.UTF8.GetBytes("OfflinePlayer:" + name));
+            hash[6] = (byte)((hash[6] & 0x0f) | 0x30);
+            hash[8] = (byte)((hash[8] & 0x3f) | 0x80);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+        static string TestSha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+        static string CreateJar(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path)) File.Delete(path);
+            using (var stream = File.Create(path))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+            {
+                var manifest = zip.CreateEntry("META-INF/MANIFEST.MF");
+                using (var writer = new StreamWriter(manifest.Open(), new UTF8Encoding(false)))
+                    writer.Write("Manifest-Version: 1.0\r\nPremain-Class: moe.yushi.authlib.injector.AuthlibInjector\r\n\r\n");
+                var agent = zip.CreateEntry("moe/yushi/authlib/injector/AuthlibInjector.class");
+                using (var output = agent.Open()) output.Write([0xCA, 0xFE, 0xBA, 0xBE]);
+            }
+            return TestSha256(File.ReadAllBytes(path));
+        }
+
+        var offlineArgs = plan.StartInfo!.ArgumentList.ToList();
+        check(ArgValue(offlineArgs, "--uuid") == TestOfflineUuid("Tester") &&
+              ArgValue(offlineArgs, "--accessToken") == "0" &&
+              ArgValue(offlineArgs, "--userType") == "legacy" && !offlineArgs.Contains("--clientToken") &&
+              offlineArgs.All(x => !x.StartsWith("-javaagent:", StringComparison.Ordinal)),
+            "offline launch keeps legacy uuid, accessToken=0, userType=legacy without authlib injection");
+
+        const string msUuid = "0123456789ABCDEF0123456789ABCDEF";
+        const string msToken = "ms-secret-access-token-for-test";
+        var microsoftAccount = new LaunchAccount
+        {
+            Mode = LaunchAccountModes.Microsoft, Name = "Tester", Uuid = msUuid, AccessToken = msToken,
+            ClientToken = "unused-client-token"
+        };
+        var microsoftPlan = LaunchPlanning.Build(env, microsoftAccount, 2048, null, null, "test");
+        var microsoftArgs = microsoftPlan.StartInfo?.ArgumentList.ToList() ?? [];
+        var microsoftJson = JsonSerializer.Serialize(microsoftPlan.Diagnostics);
+        check(microsoftPlan.Success && ArgValue(microsoftArgs, "--uuid") == msUuid.ToLowerInvariant() &&
+              ArgValue(microsoftArgs, "--accessToken") == msToken &&
+              ArgValue(microsoftArgs, "--userType") == "msa" && !microsoftArgs.Contains("--clientToken") &&
+              !microsoftArgs.Any(x => x.StartsWith("-javaagent:", StringComparison.Ordinal)),
+            "Microsoft launch injects profile uuid, accessToken and userType=msa without authlib");
+        check(microsoftPlan.Diagnostics.Parameters!.GameArgs.Contains("***") &&
+              !microsoftJson.Contains(msToken, StringComparison.Ordinal) &&
+              microsoftPlan.Diagnostics.Parameters.JvmArgs.All(x => !x.Contains(msToken, StringComparison.Ordinal)),
+            "Microsoft accessToken stays only in launch arguments and is redacted from diagnostics");
+
+        var microsoftNoToken = LaunchPlanning.Build(env,
+            new LaunchAccount { Mode = LaunchAccountModes.Microsoft, Name = "Tester", Uuid = msUuid }, 2048, null, null, "test");
+        check(!microsoftNoToken.Success && microsoftNoToken.StartInfo == null &&
+              microsoftNoToken.Diagnostics.Issues.Any(x => x.Kind == LaunchAuthIssueKinds.AccountAccessTokenMissing && x.Blocking) &&
+              microsoftNoToken.Diagnostics.FailureLabel!.Contains("登录凭据"),
+            "Microsoft account without accessToken is blocked by preflight diagnostics");
+        var microsoftBadUuid = LaunchPlanning.Build(env,
+            new LaunchAccount { Mode = LaunchAccountModes.Microsoft, Name = "Tester", Uuid = "not-a-uuid", AccessToken = msToken },
+            2048, null, null, "test");
+        check(!microsoftBadUuid.Success && microsoftBadUuid.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AccountUuidInvalid && x.Blocking),
+            "Microsoft account with invalid UUID is blocked by preflight diagnostics");
+
+        var authlibDir = Path.Combine(root, "authlib-test");
+        var authlibJar = Path.Combine(authlibDir, "authlib-injector.jar");
+        var authlibSha = CreateJar(authlibJar);
+        const string authlibServer = "https://auth.example.com/api/yggdrasil";
+        const string yggdrasilMetadata = "{\"meta\":{\"serverName\":\"TestAuth\",\"implementationName\":\"Mock\"},\"skinDomains\":[\"example.com\"]}";
+        var prefetched = YggdrasilPrefetch.Encode(yggdrasilMetadata);
+        const string tpUuid = "ABCDEF0123456789ABCDEF0123456789";
+        const string tpToken = "tp-secret-access-token-for-test";
+        const string tpClientToken = "tp-secret-client-token-for-test";
+        var thirdPartyAccount = new LaunchAccount
+        {
+            Mode = LaunchAccountModes.ThirdParty, Name = "Tester", Uuid = tpUuid, AccessToken = tpToken,
+            ClientToken = tpClientToken, Server = authlibServer + "/"
+        };
+        var authlibAssets = new LaunchAuthlibAssets
+        {
+            Server = authlibServer, JarPath = authlibJar, ExpectedSha256 = authlibSha, ActualSha256 = authlibSha,
+            Version = "test", PrefetchedBase64 = prefetched
+        };
+        var thirdPartyPlan = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test", authlib: authlibAssets);
+        var thirdPartyArgs = thirdPartyPlan.StartInfo?.ArgumentList.ToList() ?? [];
+        var thirdPartyJvm = thirdPartyPlan.Diagnostics.Parameters?.JvmArgs ?? [];
+        var thirdPartyJson = JsonSerializer.Serialize(thirdPartyPlan.Diagnostics);
+        check(thirdPartyPlan.Success &&
+              thirdPartyArgs.Contains($"-javaagent:{authlibJar}={authlibServer}") &&
+              thirdPartyArgs.Contains("-Dauthlibinjector.side=client") &&
+              thirdPartyArgs.Contains("-Dauthlibinjector.yggdrasil.prefetched=" + prefetched),
+            "third-party launch adds authlib-injector javaagent, side=client and prefetched yggdrasil params");
+        check(thirdPartyArgs.IndexOf("-javaagent:" + authlibJar + "=" + authlibServer) <
+              thirdPartyArgs.IndexOf("com.example.Main"),
+            "authlib-injector javaagent is placed before the main class");
+        check(ArgValue(thirdPartyArgs, "--uuid") == tpUuid.ToLowerInvariant() &&
+              ArgValue(thirdPartyArgs, "--accessToken") == tpToken &&
+              ArgValue(thirdPartyArgs, "--clientToken") == tpClientToken &&
+              ArgValue(thirdPartyArgs, "--userType") == "msa",
+            "third-party launch uses selectedProfile uuid, accessToken, clientToken and userType=msa");
+        check(thirdPartyJvm.Any(x => x.StartsWith("-Dauthlibinjector.yggdrasil.prefetched=<prefetched:", StringComparison.Ordinal)) &&
+              !thirdPartyJvm.Contains("-Dauthlibinjector.yggdrasil.prefetched=" + prefetched) &&
+              !thirdPartyJson.Contains(tpToken, StringComparison.Ordinal) &&
+              !thirdPartyJson.Contains(tpClientToken, StringComparison.Ordinal) &&
+              thirdPartyJson.Length < 20000,
+            "prefetched data, accessToken and clientToken are redacted/compact in diagnostics");
+
+        var noAuthlib = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test");
+        check(!noAuthlib.Success && noAuthlib.StartInfo == null &&
+              noAuthlib.Diagnostics.Issues.Any(x => x.Kind == LaunchAuthIssueKinds.AuthlibJarMissing && x.Blocking) &&
+              noAuthlib.Diagnostics.FailureLabel!.Contains("authlib-injector"),
+            "third-party account without authlib-injector is blocked and never fakes a javaagent");
+        var missingJarAssets = authlibAssets with { JarPath = Path.Combine(authlibDir, "absent.jar") };
+        var missingJar = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test", authlib: missingJarAssets);
+        check(!missingJar.Success && missingJar.StartInfo == null && missingJar.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibJarMissing && x.Blocking && x.Path == missingJarAssets.JarPath),
+            "missing authlib-injector JAR is reported with its exact path");
+        var wrongHash = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets with { ExpectedSha256 = new string('0', 64) });
+        check(!wrongHash.Success && wrongHash.StartInfo == null && wrongHash.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibJarHashMismatch && x.Blocking),
+            "authlib-injector JAR with wrong SHA-256 is blocked before launch");
+        var changedJar = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets with { ExpectedSha256 = "", ActualSha256 = new string('1', 64) });
+        check(!changedJar.Success && changedJar.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibJarHashMismatch && x.Blocking),
+            "authlib-injector JAR changed after preparation is detected");
+        var badJarPath = Path.Combine(authlibDir, "not-a-jar.bin");
+        File.WriteAllText(badJarPath, "this is not a jar");
+        var badJarSha = TestSha256(File.ReadAllBytes(badJarPath));
+        var badJar = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets with { JarPath = badJarPath, ExpectedSha256 = badJarSha, ActualSha256 = badJarSha });
+        check(!badJar.Success && badJar.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibJarInvalid && x.Blocking),
+            "non-JAR authlib-injector file is rejected by structural validation");
+        var noMetadata = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets with { PrefetchedBase64 = "" });
+        check(!noMetadata.Success && noMetadata.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibMetadataMissing && x.Blocking),
+            "third-party launch without Yggdrasil prefetched metadata is blocked");
+        var badMetadata = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets with { PrefetchedBase64 = "not-valid-base64!!" });
+        check(!badMetadata.Success && badMetadata.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibMetadataInvalid && x.Blocking),
+            "invalid Yggdrasil prefetched metadata is rejected");
+        var wrongServer = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets with { Server = "https://other.example.com/api/yggdrasil" });
+        check(!wrongServer.Success && wrongServer.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AuthlibMetadataInvalid && x.Blocking),
+            "prefetched metadata from another server is rejected");
+        var missingServer = LaunchPlanning.Build(env, thirdPartyAccount with { Server = "" }, 2048, null, null, "test",
+            authlib: authlibAssets with { Server = "" });
+        check(!missingServer.Success && missingServer.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AccountServerMissing && x.Blocking),
+            "third-party account without server is blocked by preflight diagnostics");
+        var missingTpToken = LaunchPlanning.Build(env, thirdPartyAccount with { AccessToken = "" }, 2048, null, null,
+            "test", authlib: authlibAssets);
+        check(!missingTpToken.Success && missingTpToken.Diagnostics.Issues.Any(x =>
+                x.Kind == LaunchAuthIssueKinds.AccountAccessTokenMissing && x.Blocking),
+            "third-party account without accessToken is blocked by preflight diagnostics");
+
+        // 版本 JSON 自带占位符时直接替换为真实凭据，并避免重复追加参数。
+        var placeholderJson = System.Text.Json.Nodes.JsonNode.Parse(originalJson)!.AsObject();
+        var placeholderGameArgs = placeholderJson["arguments"]!["game"]!.AsArray();
+        foreach (var token in new[]
+                 {
+                     "--accessToken", "${auth_access_token}", "--uuid", "${auth_uuid}", "--userType", "${user_type}",
+                     "--session", "${auth_session}", "--clientToken", "${client_token}"
+                 })
+            placeholderGameArgs.Add(token);
+        File.WriteAllText(instance.JsonPath, placeholderJson.ToJsonString());
+        var placeholderPlan = LaunchPlanning.Build(env, thirdPartyAccount, 2048, null, null, "test",
+            authlib: authlibAssets);
+        var placeholderArgs = placeholderPlan.StartInfo?.ArgumentList.ToList() ?? [];
+        check(placeholderPlan.Success && placeholderArgs.Count(x => x == "--accessToken") == 1 &&
+              ArgValue(placeholderArgs, "--accessToken") == tpToken &&
+              ArgValue(placeholderArgs, "--session") == tpToken &&
+              ArgValue(placeholderArgs, "--clientToken") == tpClientToken &&
+              ArgValue(placeholderArgs, "--uuid") == tpUuid.ToLowerInvariant() &&
+              ArgValue(placeholderArgs, "--userType") == "msa",
+            "version JSON auth placeholders resolve to real credentials without duplicate arguments");
+        File.WriteAllText(instance.JsonPath, originalJson);
+
+        // ---------------- authlib-injector 获取、SHA-256 校验与配置 ----------------
+        var provisionRoot = Path.Combine(root, "authlib-provision");
+        Directory.CreateDirectory(provisionRoot);
+        var jarBytes = File.ReadAllBytes(authlibJar);
+        var jarHash = TestSha256(jarBytes);
+        using var mock = new TestHttpServer((path, baseUrl) =>
+        {
+            if (path == "/latest.json")
+            {
+                var metadata = JsonSerializer.Serialize(new
+                {
+                    version = "9.9.9",
+                    download_url = baseUrl + "/artifact/authlib-injector-9.9.9.jar",
+                    checksums = new { sha256 = jarHash },
+                });
+                return new TestHttpResponse(200, "application/json", Encoding.UTF8.GetBytes(metadata));
+            }
+            if (path == "/bad-latest.json")
+            {
+                var metadata = JsonSerializer.Serialize(new
+                {
+                    version = "9.9.9-bad",
+                    download_url = baseUrl + "/artifact/authlib-injector-9.9.9.jar",
+                    checksums = new { sha256 = new string('0', 64) },
+                });
+                return new TestHttpResponse(200, "application/json", Encoding.UTF8.GetBytes(metadata));
+            }
+            if (path == "/artifact/authlib-injector-9.9.9.jar")
+                return new TestHttpResponse(200, "application/java-archive", jarBytes);
+            return new TestHttpResponse(404, "text/plain", Encoding.UTF8.GetBytes("not found"));
+        });
+        var managedJar = Path.Combine(provisionRoot, "managed", "authlib-injector.jar");
+        var infoUrl = mock.BaseUrl + "/latest.json";
+        var firstProvision = AuthlibInjectorProvisioner.EnsureAsync(
+            new AuthlibInjectorOptions { ManagedJarPath = managedJar, ArtifactInfoUrl = infoUrl }).GetAwaiter().GetResult();
+        check(firstProvision.Ok && firstProvision.Downloaded && File.Exists(managedJar) && firstProvision.Sha256 == jarHash &&
+              firstProvision.Version == "9.9.9" && File.Exists(managedJar + ".meta.json") && mock.Requests >= 2,
+            "authlib-injector provisioner downloads from latest.json and verifies SHA-256");
+        var requestsAfterInstall = mock.Requests;
+        var secondProvision = AuthlibInjectorProvisioner.EnsureAsync(
+            new AuthlibInjectorOptions { ManagedJarPath = managedJar, ArtifactInfoUrl = infoUrl }).GetAwaiter().GetResult();
+        check(secondProvision.Ok && !secondProvision.Downloaded && secondProvision.Sha256 == jarHash &&
+              mock.Requests == requestsAfterInstall,
+            "installed authlib-injector JAR is reused after sidecar SHA-256 verification");
+        var noAuto = AuthlibInjectorProvisioner.EnsureAsync(new AuthlibInjectorOptions
+        {
+            ManagedJarPath = Path.Combine(provisionRoot, "missing-auto", "authlib-injector.jar"),
+            ArtifactInfoUrl = infoUrl, AutoDownload = false
+        }).GetAwaiter().GetResult();
+        check(!noAuto.Ok && noAuto.ErrorKind == LaunchAuthIssueKinds.AuthlibJarMissing,
+            "autoDownload=false reports missing JAR instead of downloading");
+        var badLatest = AuthlibInjectorProvisioner.EnsureAsync(new AuthlibInjectorOptions
+        {
+            ManagedJarPath = Path.Combine(provisionRoot, "bad-sha", "authlib-injector.jar"),
+            ArtifactInfoUrl = mock.BaseUrl + "/bad-latest.json"
+        }).GetAwaiter().GetResult();
+        check(!badLatest.Ok && badLatest.ErrorKind == LaunchAuthIssueKinds.AuthlibJarHashMismatch &&
+              !File.Exists(Path.Combine(provisionRoot, "bad-sha", "authlib-injector.jar")),
+            "downloaded authlib-injector with wrong SHA-256 is rejected and not installed");
+        var missingInfo = AuthlibInjectorProvisioner.EnsureAsync(new AuthlibInjectorOptions
+        {
+            ManagedJarPath = Path.Combine(provisionRoot, "no-info", "authlib-injector.jar"),
+            ArtifactInfoUrl = mock.BaseUrl + "/missing.json"
+        }).GetAwaiter().GetResult();
+        check(!missingInfo.Ok && missingInfo.ErrorKind == LaunchAuthIssueKinds.AuthlibJarDownloadFailed,
+            "metadata fetch failure is reported as a download failure");
+        var explicitJar = AuthlibInjectorProvisioner.EnsureAsync(new AuthlibInjectorOptions
+        {
+            ManagedJarPath = managedJar, JarPath = authlibJar, Sha256 = jarHash, AutoDownload = false
+        }).GetAwaiter().GetResult();
+        check(explicitJar.Ok && explicitJar.JarPath == authlibJar && !explicitJar.Downloaded,
+            "explicit local authlib-injector JAR is accepted after SHA-256 verification");
+        var explicitMissing = AuthlibInjectorProvisioner.EnsureAsync(new AuthlibInjectorOptions
+        {
+            ManagedJarPath = managedJar, JarPath = Path.Combine(provisionRoot, "absent-explicit.jar"), Sha256 = jarHash
+        }).GetAwaiter().GetResult();
+        check(!explicitMissing.Ok && explicitMissing.ErrorKind == LaunchAuthIssueKinds.AuthlibJarMissing,
+            "missing explicit JAR does not silently fall back to managed download");
+        var explicitWrong = AuthlibInjectorProvisioner.EnsureAsync(new AuthlibInjectorOptions
+        {
+            ManagedJarPath = managedJar, JarPath = authlibJar, Sha256 = new string('2', 64)
+        }).GetAwaiter().GetResult();
+        check(!explicitWrong.Ok && explicitWrong.ErrorKind == LaunchAuthIssueKinds.AuthlibJarHashMismatch,
+            "explicit JAR with wrong configured SHA-256 is rejected");
+        File.WriteAllBytes(managedJar, Encoding.UTF8.GetBytes("tampered after install"));
+        var tamperedJarResult = AuthlibInjectorProvisioner.EnsureAsync(
+            new AuthlibInjectorOptions { ManagedJarPath = managedJar, ArtifactInfoUrl = infoUrl }).GetAwaiter().GetResult();
+        check(!tamperedJarResult.Ok && tamperedJarResult.ErrorKind == LaunchAuthIssueKinds.AuthlibJarHashMismatch,
+            "tampered managed JAR is detected against the recorded SHA-256");
+        var configDir = Path.Combine(provisionRoot, "config");
+        Directory.CreateDirectory(configDir);
+        File.WriteAllText(Path.Combine(configDir, "authlib-injector.json"),
+            JsonSerializer.Serialize(new { jarPath = "custom/authlib.jar", sha256 = jarHash, autoDownload = false }));
+        var loaded = AuthlibInjectorSettings.Load(configDir);
+        check(loaded.JarPath == Path.GetFullPath(Path.Combine(configDir, "custom", "authlib.jar")) &&
+              loaded.Sha256 == jarHash && !loaded.AutoDownload && loaded.ConfigError == null,
+            "authlib-injector.json supports explicit jarPath/sha256/autoDownload configuration");
+        File.WriteAllText(Path.Combine(configDir, "authlib-injector.json"), "{ not json");
+        var broken = AuthlibInjectorSettings.Load(configDir);
+        check(broken.ConfigError != null && !string.IsNullOrWhiteSpace(broken.ConfigError),
+            "invalid authlib-injector.json is reported instead of silently ignored");
+        check(YggdrasilPrefetch.IsValid(YggdrasilPrefetch.Encode(yggdrasilMetadata)) &&
+              !YggdrasilPrefetch.IsValid("bm90IGpzb24=") && !YggdrasilPrefetch.IsValid("%%%") &&
+              !YggdrasilPrefetch.IsValid(Convert.ToBase64String(Encoding.UTF8.GetBytes("{}"))),
+            "Yggdrasil prefetch validates base64 JSON objects only");
+
         // 失败分类、与最近一次成功运行的 Mod/Java/参数对比、旧记录与外部启动。
         var historyRoot = Path.Combine(root, "history");
         Directory.CreateDirectory(historyRoot);
@@ -327,6 +625,77 @@ internal static class DiagnosticsTests
         check(cached.Parsed == 0 && cachedExternal.Comparison == null && cachedExternal.StateKey == null &&
             cachedExternal.Failure?.Code == "java-version",
             "cached run index still classifies failures without inventing external associations");
+    }
+
+    private sealed record TestHttpResponse(int Status, string ContentType, byte[] Body);
+
+    /// <summary>仅用于 authlib-injector 下载测试的极简回环 HTTP 服务（GET）。</summary>
+    private sealed class TestHttpServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Func<string, string, TestHttpResponse> _handler;
+        private int _requests;
+
+        public TestHttpServer(Func<string, string, TestHttpResponse> handler)
+        {
+            _handler = handler;
+            _listener.Start();
+            BaseUrl = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+            _ = Task.Run(AcceptLoopAsync);
+        }
+
+        public string BaseUrl { get; }
+        public int Requests => Volatile.Read(ref _requests);
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
+                catch { break; }
+                _ = Task.Run(() => HandleAsync(client));
+            }
+        }
+
+        private async Task HandleAsync(TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    using var stream = client.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                    var requestLine = await reader.ReadLineAsync();
+                    while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
+                    var parts = (requestLine ?? "").Split(' ');
+                    var path = parts.Length > 1 ? parts[1] : "/";
+                    var query = path.IndexOf('?');
+                    if (query >= 0) path = path[..query];
+                    Interlocked.Increment(ref _requests);
+                    var response = _handler(path, BaseUrl);
+                    var head = Encoding.ASCII.GetBytes(
+                        $"HTTP/1.1 {response.Status} {(response.Status == 200 ? "OK" : "Not Found")}\r\n" +
+                        $"Content-Type: {response.ContentType}\r\nContent-Length: {response.Body.Length}\r\n" +
+                        "Connection: close\r\n\r\n");
+                    await stream.WriteAsync(head);
+                    if (response.Body.Length > 0) await stream.WriteAsync(response.Body);
+                    await stream.FlushAsync();
+                }
+                catch
+                {
+                    // 测试服务器：连接中断不应影响主流程
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            try { _listener.Stop(); } catch { }
+            _cts.Dispose();
+        }
     }
 
     private static Instance CreateInstance(string root)

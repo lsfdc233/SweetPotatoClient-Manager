@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SweetPotatoManager.Services.Diagnostics;
 
 namespace SweetPotatoManager.Services;
 
@@ -510,6 +511,122 @@ public static class PlayerAccountService
             catch { return null; }
         }
         return null;
+    }
+
+    // ---------------- 启动集成 ----------------
+
+    /// <summary>把当前账号转换为启动计划使用的账号快照（不触发网络，不刷新令牌）。</summary>
+    public static LaunchAccount CreateLaunchAccount() => CreateLaunchAccount(Current);
+
+    private static LaunchAccount CreateLaunchAccount(PlayerAccount account)
+    {
+        var mode = account.Mode switch
+        {
+            "microsoft" => LaunchAccountModes.Microsoft,
+            "thirdparty" => LaunchAccountModes.ThirdParty,
+            _ => LaunchAccountModes.Offline,
+        };
+        var server = "";
+        if (mode == LaunchAccountModes.ThirdParty)
+        {
+            try { server = ThirdPartyAuthService.NormalizeServer(account.Server); }
+            catch { server = ""; }
+        }
+        return new LaunchAccount
+        {
+            Mode = mode,
+            Name = account.Name,
+            Uuid = mode == LaunchAccountModes.Offline ? "" : account.Uuid,
+            AccessToken = mode == LaunchAccountModes.Offline ? "" : account.AccessToken,
+            ClientToken = mode == LaunchAccountModes.ThirdParty ? account.ClientToken : "",
+            Server = server,
+        };
+    }
+
+    /// <summary>
+    /// 启动前准备登录凭据（对应 PCL-CE 的 ProfileService.AuthenticateAsync）：
+    /// Microsoft 在令牌缺失或 1 分钟内过期时用 refresh_token 静默刷新；第三方先用 /validate 校验，
+    /// 无效时用 /refresh 刷新。刷新失败会抛出可读的 AuthException，让界面提示重新登录，绝不复用假凭据。
+    /// 离线账号直接返回快照；缺少必要字段的在线账号返回缺字段快照，由启动预检给出阻断性诊断。
+    /// </summary>
+    public static async Task<LaunchAccount> PrepareLaunchAccountAsync(CancellationToken ct = default)
+    {
+        var account = Current;
+        if (account.Mode == "microsoft")
+        {
+            var tokenUsable = !string.IsNullOrWhiteSpace(account.AccessToken) &&
+                              account.ExpiresAt is { } expires &&
+                              expires > DateTimeOffset.UtcNow.AddMinutes(1);
+            var hasRefreshToken = !string.IsNullOrWhiteSpace(account.RefreshToken);
+            // 与 PCL-CE 一致：已知且未过期的令牌直接复用；过期/到期时间未知时优先用 refresh_token 刷新。
+            // 旧版 account.json 只有 accessToken 而没有 refresh_token/ExpiresAt 时仍沿用原令牌，不强制重新登录。
+            if (tokenUsable || (!hasRefreshToken && !string.IsNullOrWhiteSpace(account.AccessToken)))
+                return CreateLaunchAccount(account);
+            if (!hasRefreshToken)
+                throw new AuthException("invalid_grant",
+                    "Microsoft 登录已过期且没有保存的刷新令牌，请在启动页重新登录正版账号。");
+            try
+            {
+                await RefreshMicrosoftAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (AuthException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new AuthException("microsoft_refresh_failed",
+                    "刷新 Microsoft 登录失败，请检查网络或在启动页重新登录：" + ex.Message, ex);
+            }
+            return CreateLaunchAccount(Current);
+        }
+        if (account.Mode == "thirdparty")
+        {
+            if (!string.IsNullOrWhiteSpace(account.Server) && !string.IsNullOrWhiteSpace(account.AccessToken))
+            {
+                var valid = false;
+                try
+                {
+                    valid = await ThirdPartyAuthService.ValidateAsync(account.Server, account.AccessToken,
+                        account.ClientToken, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    AppEnvironment.Log("验证第三方登录令牌失败，将尝试刷新：" + ex.Message);
+                }
+                if (!valid)
+                {
+                    try
+                    {
+                        await RefreshThirdPartyAsync(ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (AuthException ex)
+                    {
+                        throw new AuthException(ex.Code,
+                            "第三方登录已失效，请在启动页重新登录验证服务器：" + ex.Message, ex);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new AuthException("thirdparty_refresh_failed",
+                            "刷新第三方登录令牌失败，请检查网络或在启动页重新登录：" + ex.Message, ex);
+                    }
+                }
+            }
+            return CreateLaunchAccount(Current);
+        }
+        return CreateLaunchAccount(account);
     }
 
     private static async Task TryUpdateSkinCacheAsync(PlayerAccount account, MinecraftProfileInfo? profile,

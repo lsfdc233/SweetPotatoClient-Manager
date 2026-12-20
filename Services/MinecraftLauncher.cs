@@ -75,14 +75,95 @@ public static class MinecraftLauncher
     /// <summary>仅用于界面预览/可用性判断；实际启动由 Prepare 重新探测并记录来源与理由。</summary>
     public static string? FindJava(string versionDirectory, string root) => JavaDiagnostics.FindJava(versionDirectory, root);
 
-    /// <summary>执行 Java 选择、依赖完整性校验和参数生成；不会创建任何进程。</summary>
+    /// <summary>执行 Java 选择、依赖完整性校验和参数生成；不会创建任何进程（离线兼容入口）。</summary>
     public static LaunchPlan Prepare(MinecraftVersion version, string playerName, int memoryMb, string? configuredJavaPath,
-        string? server = null, CancellationToken ct = default)
+        string? server = null, CancellationToken ct = default) =>
+        Prepare(version, LaunchAccount.Offline(playerName), memoryMb, configuredJavaPath, server, ct, null);
+
+    /// <summary>
+    /// 使用账号快照生成启动计划：正版/第三方使用真实凭据；第三方还需要已准备好的
+    /// authlib-injector 资源（由 <see cref="PrepareAsync"/> 准备）。不会创建任何进程。
+    /// </summary>
+    public static LaunchPlan Prepare(MinecraftVersion version, LaunchAccount account, int memoryMb,
+        string? configuredJavaPath, string? server = null, CancellationToken ct = default,
+        LaunchAuthlibAssets? authlib = null)
     {
         if (server != null && !HomeServer.Endpoint(server, out _, out _)) throw new ArgumentException("无效的服务器地址。");
         return LaunchPlanning.Build(
             new LaunchEnvironment(version.Directory, version.Name, version.JsonId, version.Root, version.JsonPath),
-            playerName, memoryMb, configuredJavaPath, server, AppInfo.Version, ct);
+            account, memoryMb, configuredJavaPath, server, AppInfo.Version, ct, authlib: authlib);
+    }
+
+    /// <summary>
+    /// 启动前异步准备：第三方账号会加载/下载并校验 authlib-injector JAR，读取验证服务器根元数据
+    /// 生成 Yggdrasil 预取参数，再交给纯预检生成计划。准备失败会作为阻断性诊断出现在 LaunchPlan 中，
+    /// 不会创建 Java 进程，也不会伪造 javaagent 参数。
+    /// </summary>
+    public static async Task<LaunchPlan> PrepareAsync(MinecraftVersion version, LaunchAccount account, int memoryMb,
+        string? configuredJavaPath, string? server = null, CancellationToken ct = default)
+    {
+        if (server != null && !HomeServer.Endpoint(server, out _, out _)) throw new ArgumentException("无效的服务器地址。");
+        LaunchAuthlibAssets? authlib = null;
+        if (account.IsThirdParty) authlib = await PrepareAuthlibAsync(account, ct).ConfigureAwait(false);
+        return await Task.Run(() => Prepare(version, account, memoryMb, configuredJavaPath, server, ct, authlib), ct)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<LaunchAuthlibAssets> PrepareAuthlibAsync(LaunchAccount account, CancellationToken ct)
+    {
+        var server = LaunchAccountRules.NormalizeServer(account.Server);
+        var options = AuthlibInjectorSettings.Load(ConfigStore.ConfigDirectory);
+        AuthlibInjectorProvision provision;
+        try
+        {
+            provision = await AuthlibInjectorProvisioner.EnsureAsync(options, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            provision = AuthlibInjectorProvision.Fail(LaunchAuthIssueKinds.AuthlibJarDownloadFailed,
+                "准备 authlib-injector 失败：" + ex.Message, options.ManagedJarPath);
+        }
+
+        var prefetched = "";
+        string? metadataErrorKind = null;
+        string? metadataError = null;
+        if (server.Length > 0)
+        {
+            try
+            {
+                var raw = await ThirdPartyAuthService.GetRawServerMetadataAsync(server, ct).ConfigureAwait(false);
+                prefetched = YggdrasilPrefetch.Encode(raw);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                metadataErrorKind = LaunchAuthIssueKinds.AuthlibMetadataMissing;
+                metadataError = "获取验证服务器元数据失败，无法生成 Yggdrasil 预取参数：" + ex.Message;
+            }
+        }
+
+        return new LaunchAuthlibAssets
+        {
+            Server = server,
+            JarPath = provision.JarPath,
+            ExpectedSha256 = provision.ExpectedSha256,
+            ActualSha256 = provision.Sha256,
+            Version = provision.Version,
+            Downloaded = provision.Downloaded,
+            PrefetchedBase64 = prefetched,
+            JarErrorKind = provision.ErrorKind,
+            JarErrorMessage = provision.ErrorMessage,
+            JarErrorPath = provision.ErrorPath,
+            MetadataErrorKind = metadataErrorKind,
+            MetadataErrorMessage = metadataError,
+        };
     }
 
     /// <summary>只接受预检成功的计划；失败时在调用 Process.Start 之前抛出 LaunchPrecheckException。</summary>

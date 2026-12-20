@@ -1,0 +1,87 @@
+<Page x:Class="SweetPotatoManager.Views.GameContentSavesPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Page.Resources>
+        <DataTemplate x:Key="SaveRowTemplate">
+            <Grid ColumnSpacing="12" Padding="0,7">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid Width="52" Height="52" VerticalAlignment="Center">
+                    <Border CornerRadius="6" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                        <FontIcon Glyph="&#xE74E;" FontSize="20"/>
+                    </Border>
+                    <Image Source="{Binding Icon}" Stretch="UniformToFill"/>
+                </Grid>
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                    <TextBlock Text="{Binding Subtitle}" FontSize="11" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Content="备份" Tag="{Binding Save}" Click="BackupClicked"
+                            IsEnabled="{Binding CanModify}" Padding="10,5"/>
+                    <Button Content="恢复备份…" Tag="{Binding Save}" Click="RestoreSaveClicked" Padding="10,5"/>
+                    <Button Content="打开" Tag="{Binding Save}" Click="OpenSaveClicked" Padding="10,5"/>
+                    <Button Content="删除" Tag="{Binding Save}" Click="DeleteSaveClicked"
+                            IsEnabled="{Binding CanModify}" Padding="10,5"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
+    <Grid RowSpacing="8" Padding="0,0,4,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <StackPanel Spacing="2">
+            <TextBlock Text="存档" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="saves 目录中的本地世界。每个存档都可以备份为 ZIP（保存在管理器的存档备份目录）；恢复前会完整解压校验，再替换现有存档并把旧存档移入回收站。"/>
+        </StackPanel>
+        <StackPanel Grid.Row="1" Spacing="6">
+            <InfoBar x:Name="RunNotice" IsOpen="False" IsClosable="False" Severity="Warning" Title="只读模式（游戏运行中）"
+                     Message="游戏运行中无法备份、恢复或删除存档，避免读取或覆盖正在写入的世界；仍可浏览与打开目录。"/>
+            <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" Severity="Success"/>
+        </StackPanel>
+        <Border Grid.Row="2" Padding="12" CornerRadius="10"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="RestoreAnyButton" Content="从备份恢复…" Click="RestoreAnyClicked" Padding="10,5"/>
+                    <Button x:Name="OpenSavesButton" Content="打开存档目录" Click="OpenSavesClicked" Padding="10,5"/>
+                    <Button x:Name="OpenBackupsButton" Content="打开备份目录" Click="OpenBackupsClicked" Padding="10,5"/>
+                    <Button x:Name="RefreshButton" Content="刷新" Click="RefreshClicked" Padding="10,5"/>
+                    <ProgressRing x:Name="BusyRing" Width="18" Height="18" IsActive="False" Visibility="Collapsed"
+                                  VerticalAlignment="Center"/>
+                    <TextBlock x:Name="BusyText" FontSize="11" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <TextBlock x:Name="CountText" FontSize="11" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="PathText" FontSize="11" TextWrapping="Wrap" MaxLines="2"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="BackupsPathText" FontSize="11" TextWrapping="Wrap" MaxLines="2"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="3">
+            <ListView x:Name="SavesList" SelectionMode="None" ItemTemplate="{StaticResource SaveRowTemplate}"
+                      HorizontalContentAlignment="Stretch" ShowsScrollingPlaceholders="False"
+                      IsItemClickEnabled="False" AutomationProperties.Name="本地存档列表"/>
+            <StackPanel x:Name="EmptyState" Visibility="Collapsed" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Spacing="10" Padding="24">
+                <FontIcon Glyph="&#xE74E;" FontSize="36" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                <TextBlock x:Name="EmptyTitle" FontSize="17" FontWeight="SemiBold" TextAlignment="Center"/>
+                <TextBlock x:Name="EmptyMessage" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"
+                           MaxWidth="480" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

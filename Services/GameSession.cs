@@ -154,10 +154,32 @@ public sealed partial class ManagerContext
             if (!SameClient() || State.Busy) throw new InvalidOperationException("实例已切换或正在处理其他任务，请稍后重试。");
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
 
-            // 预检只读取文件/探测 Java，不创建 Java 进程；只在全部通过后才获取进程对象。
-            Stage("检查 Java、依赖与启动参数");
-            var plan = await Task.Run(() => MinecraftLauncher.Prepare(
-                version, gameIdentity, memory, config.GameJavaPath, server?.Address, ct), ct);
+            // 先按 PCL-CE 的启动前规则刷新/校验登录凭据（Microsoft 用 refresh_token，第三方 validate→refresh）。
+            // 缺少必要字段的账号会生成缺字段快照，由下列预检给出阻断性诊断。
+            Stage("准备玩家登录身份");
+            LaunchAccount launchAccount;
+            if (account.LoggedIn)
+            {
+                launchAccount = await PlayerAccountService.PrepareLaunchAccountAsync(ct);
+            }
+            else
+            {
+                launchAccount = LaunchAccount.Offline(gameIdentity);
+            }
+            var identityMode = launchAccount.Mode switch
+            {
+                LaunchAccountModes.Microsoft => "正版",
+                LaunchAccountModes.ThirdParty => "第三方",
+                _ => "离线",
+            };
+            AppendSessionLog("玩家身份：" + identityMode + " · " + launchAccount.Name);
+            if (launchAccount.IsThirdParty)
+                AppendSessionLog("验证服务器：" + LaunchAccountRules.NormalizeServer(launchAccount.Server));
+
+            // 预检只读取文件/探测 Java/（第三方）准备 authlib-injector，不创建 Java 进程；只在全部通过后才获取进程对象。
+            Stage(launchAccount.IsThirdParty ? "检查 Java、依赖与 authlib-injector" : "检查 Java、依赖与启动参数");
+            var plan = await MinecraftLauncher.PrepareAsync(version, launchAccount, memory, config.GameJavaPath,
+                server?.Address, ct);
             foreach (var issue in plan.Diagnostics.Issues)
                 AppendSessionLog((issue.Blocking ? "预检失败：" : "预检提醒：") + issue.Message);
             if (plan.Diagnostics.Java is { } selectedJava)

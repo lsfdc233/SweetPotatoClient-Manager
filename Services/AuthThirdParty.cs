@@ -199,6 +199,44 @@ public static class ThirdPartyAuthService
         }
     }
 
+    /// <summary>
+    /// 读取验证服务器根元数据（Yggdrasil API root 的响应原文），用于 authlib-injector 的
+    /// -Dauthlibinjector.yggdrasil.prefetched 参数（与 PCL-CE 一致：base64(响应原文)）。
+    /// </summary>
+    public static async Task<string> GetRawServerMetadataAsync(string server, CancellationToken ct = default)
+    {
+        var root = NormalizeServer(server);
+        AuthHttpResponse response;
+        try
+        {
+            response = await AuthHttp.GetAsync(root, null, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException)
+        {
+            throw new AuthException("server_unreachable", "无法连接验证服务器：" + ex.Message, ex);
+        }
+        if (!response.IsSuccess)
+            throw new AuthException("server_metadata_failed",
+                $"获取验证服务器元数据失败（{(int)response.StatusCode}）。");
+        if (string.IsNullOrWhiteSpace(response.Body))
+            throw new AuthException("server_metadata_failed", "验证服务器元数据响应为空。");
+        try
+        {
+            using var document = JsonDocument.Parse(response.Body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new JsonException("验证服务器元数据不是 JSON 对象。");
+        }
+        catch (JsonException ex)
+        {
+            throw new AuthException("server_metadata_invalid", "验证服务器元数据不是有效的 JSON 对象。", ex);
+        }
+        return response.Body;
+    }
+
     private static YggdrasilSession ParseSession(AuthHttpResponse response, string action, string fallbackClientToken)
     {
         JsonDocument document;

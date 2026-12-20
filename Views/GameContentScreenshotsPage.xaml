@@ -1,0 +1,85 @@
+<Page x:Class="SweetPotatoManager.Views.GameContentScreenshotsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Page.Resources>
+        <DataTemplate x:Key="ShotTemplate">
+            <Border Width="250" Padding="10" CornerRadius="10" Margin="4"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="6">
+                    <Button Tag="{Binding Info}" Click="PreviewClicked" Padding="0" BorderThickness="0"
+                            Background="Transparent" Width="228" Height="128" HorizontalAlignment="Center"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                            ToolTipService.ToolTip="点击预览大图">
+                        <Grid Width="228" Height="128">
+                            <Border CornerRadius="6" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                                <FontIcon Glyph="&#xE91B;" FontSize="26"/>
+                            </Border>
+                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                        </Grid>
+                    </Button>
+                    <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/>
+                    <TextBlock Text="{Binding Subtitle}" FontSize="10" TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="{Binding ThumbnailNote}" FontSize="10" TextWrapping="Wrap" MinHeight="14"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Button Content="预览" Tag="{Binding Info}" Click="PreviewClicked" Padding="8,4" FontSize="11"/>
+                        <Button Content="打开" Tag="{Binding Info}" Click="OpenClicked" Padding="8,4" FontSize="11"/>
+                        <Button Content="删除" Tag="{Binding Info}" Click="DeleteClicked" Padding="8,4" FontSize="11"
+                                IsEnabled="{Binding CanModify}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Page.Resources>
+    <Grid RowSpacing="8" Padding="0,0,4,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <StackPanel Spacing="2">
+            <TextBlock Text="截图" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="screenshots 目录中的游戏截图。点击缩略图或「预览」查看大图，「打开」使用系统默认看图程序；删除会先确认并优先移入回收站。"/>
+        </StackPanel>
+        <StackPanel Grid.Row="1" Spacing="6">
+            <InfoBar x:Name="RunNotice" IsOpen="False" IsClosable="False" Severity="Warning" Title="只读模式（游戏运行中）"
+                     Message="游戏运行中暂不允许删除截图；仍可预览与用默认程序打开。"/>
+            <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" Severity="Success"/>
+        </StackPanel>
+        <Border Grid.Row="2" Padding="12" CornerRadius="10"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="OpenFolderButton" Content="打开截图目录" Click="OpenFolderClicked" Padding="10,5"/>
+                    <Button x:Name="RefreshButton" Content="刷新" Click="RefreshClicked" Padding="10,5"/>
+                    <ProgressRing x:Name="BusyRing" Width="18" Height="18" IsActive="False" Visibility="Collapsed"
+                                  VerticalAlignment="Center"/>
+                    <TextBlock x:Name="BusyText" FontSize="11" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <TextBlock x:Name="CountText" FontSize="11" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="PathText" FontSize="11" TextWrapping="Wrap" MaxLines="2"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="3">
+            <GridView x:Name="ShotsGrid" ItemTemplate="{StaticResource ShotTemplate}" SelectionMode="None"
+                      IsItemClickEnabled="False" ShowsScrollingPlaceholders="False"
+                      AutomationProperties.Name="截图列表"/>
+            <StackPanel x:Name="EmptyState" Visibility="Collapsed" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Spacing="10" Padding="24">
+                <FontIcon Glyph="&#xE91B;" FontSize="36" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                <TextBlock x:Name="EmptyTitle" FontSize="17" FontWeight="SemiBold" TextAlignment="Center"/>
+                <TextBlock x:Name="EmptyMessage" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"
+                           MaxWidth="480" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>
