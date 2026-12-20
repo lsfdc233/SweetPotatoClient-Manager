@@ -269,10 +269,10 @@ public static class ReleaseService
     {
         var staging = Path.Combine(AppEnvironment.TempRoot, "extract-" + Guid.NewGuid().ToString("N"));
         ZipFile.ExtractToDirectory(zip, staging, true);
-        var extractedExe = Path.Combine(staging, "SweetPotatoClient-Manager.exe");
+        var extractedExe = Path.Combine(staging, "SweetPotato Manager.exe");
         if (!File.Exists(extractedExe))
         {
-            throw new InvalidOperationException("更新 zip 根目录缺少 SweetPotatoClient-Manager.exe。");
+            throw new InvalidOperationException("更新 zip 根目录缺少 SweetPotato Manager.exe。");
         }
 
         var currentExe = AppEnvironment.SelfExe;

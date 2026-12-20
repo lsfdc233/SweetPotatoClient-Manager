@@ -30,7 +30,7 @@ if (-not $signtool) {
 
 if (-not $Files -or $Files.Count -eq 0) {
     $Files = @(
-        (Join-Path $Root "dist\SweetPotatoClient-Manager\SweetPotatoClient-Manager.exe"),
+        (Join-Path $Root "dist\SweetPotatoClient-Manager\SweetPotato Manager.exe"),
         (Join-Path $Root "神秘红薯管理器.exe")
     )
 }

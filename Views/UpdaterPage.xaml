@@ -33,7 +33,7 @@
 
             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                      Title="WinUI 目录发布"
-                     Message="自动更新要求 Release 提供根目录包含 SweetPotatoClient-Manager.exe 的 zip 资产。当前旧 Release 是单文件 exe，不能用于目录替换。"/>
+                     Message="自动更新要求 Release 提供根目录包含 SweetPotato Manager.exe 的 zip 资产。当前旧 Release 是单文件 exe，不能用于目录替换。"/>
 
             <TextBlock Text="更新说明" FontSize="14" FontWeight="SemiBold" Margin="0,6,0,0"/>
             <Border Padding="14" CornerRadius="12"

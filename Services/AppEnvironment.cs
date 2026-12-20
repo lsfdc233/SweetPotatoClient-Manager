@@ -16,7 +16,7 @@ public static class AppEnvironment
         {
             var path = Environment.ProcessPath;
             if (!string.IsNullOrWhiteSpace(path)) return path;
-            return Path.Combine(AppContext.BaseDirectory, "SweetPotatoClient-Manager.exe");
+            return Path.Combine(AppContext.BaseDirectory, "SweetPotato Manager.exe");
         }
     }
 

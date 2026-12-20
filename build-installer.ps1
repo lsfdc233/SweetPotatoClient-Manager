@@ -27,7 +27,7 @@ if (-not $SkipPublish) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-$AppExe = Join-Path $Root "dist\SweetPotatoClient-Manager\SweetPotatoClient-Manager.exe"
+$AppExe = Join-Path $Root "dist\SweetPotatoClient-Manager\SweetPotato Manager.exe"
 if (-not (Test-Path $AppExe)) {
     throw "找不到发布后的 exe：$AppExe"
 }
@@ -53,7 +53,7 @@ Write-Host "== Compile Inno Setup installer =="
 & $iscc (Join-Path $Root "SweetPotatoClient-Manager.iss")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$Installer = Join-Path $Root ("SweetPotato Manager v" + $appVersion + ".exe")
+$Installer = Join-Path $Root ("神秘红薯管理器 v" + $appVersion + ".exe")
 if (-not (Test-Path $Installer)) {
     throw "Inno 未生成安装包：$Installer"
 }

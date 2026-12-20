@@ -2,11 +2,11 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 ; Non-commercial use only.
 
-#define MyAppName "SweetPotato Manager"
+#define MyAppName "神秘红薯管理器"
 #define MyAppVersion "0.3.5-03520"
 #define MyAppPublisher "LiSFeDCo_"
 #define MyAppURL "https://www.lsfstudio.top"
-#define MyAppExeName "SweetPotatoClient-Manager.exe"
+#define MyAppExeName "SweetPotato Manager.exe"
 #define DoubleAmp(Value) StringChange(Value, "&", "&&")
 #define EscapeConstArgument(Value) StringChange(StringChange(StringChange(Value, "%", "%25"), ",", "%2c"), "}", "%7d")
 
@@ -36,7 +36,7 @@ LicenseFile=LICENSE
 ;PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=.
-OutputBaseFilename=SweetPotato Manager v{#MyAppVersion}
+OutputBaseFilename=神秘红薯管理器 v{#MyAppVersion}
 SetupIconFile=icon.ico
 SolidCompression=yes
 WizardStyle=modern polar
