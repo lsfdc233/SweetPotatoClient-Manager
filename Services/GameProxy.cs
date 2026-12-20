@@ -35,7 +35,43 @@ public sealed partial class ManagerContext
             }
             if (status.Installed && status.ServiceAvailable && !config.ProxyPreferEmbedded)
             {
-                AppendSessionLog("网络代理：系统 Tailscale 未连接，普通启动继续。请先在工具页手动开启代理。");
+                AppendSessionLog("网络代理：正在通过系统 Tailscale 登录 Headscale…");
+                TailscaleLoginAttempt? login = null;
+                try
+                {
+                    login = Tailscale.StartLogin(config.ProxyLoginServer);
+                    var authId = await login.WaitForAuthIdAsync(TimeSpan.FromSeconds(40), ct);
+                    if (!string.IsNullOrWhiteSpace(authId))
+                    {
+                        var registered = await RegisterProxyAsync(authId);
+                        if (!registered.Ok)
+                        {
+                            AppendSessionLog("网络代理：系统 Tailscale 注册失败：" + (string.IsNullOrWhiteSpace(registered.Message) ? registered.Reason : registered.Message) + "；普通启动继续。");
+                            return;
+                        }
+                    }
+                    for (int i = 0; i < 45 && !ct.IsCancellationRequested; i++)
+                    {
+                        status = await Tailscale.GetStatusAsync(ct);
+                        if (status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer)) break;
+                        await Task.Delay(1000, ct);
+                    }
+                    if (!status.Connected || !TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer))
+                    {
+                        AppendSessionLog("网络代理：系统 Tailscale 尚未完成连接；普通启动继续。");
+                        return;
+                    }
+                    if (!await ProxyConnectivity.WaitTcpAsync(AppInfo.ProxyCheckTarget, TimeSpan.FromSeconds(20), ct))
+                    {
+                        AppendSessionLog("网络代理：系统 Tailscale 已连接，但目标不可达；普通启动继续。");
+                        return;
+                    }
+                    ConfigStore.Update(c => c.ProxyEnabled = true);
+                    AppendSessionLog("网络代理：已自动建立系统 Tailscale 连接 " + status.FirstAddress);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { AppendSessionLog("网络代理自动启动失败：" + ex.Message + "；普通启动继续。"); }
+                finally { login?.Dispose(); }
                 return;
             }
             if (!EmbeddedScaleService.Available)
