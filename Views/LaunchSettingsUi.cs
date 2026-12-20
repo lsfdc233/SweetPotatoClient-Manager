@@ -21,7 +21,10 @@ public sealed partial class LaunchPage
     {
         IdentityHost.Children.Clear();
         IdentityHost.Children.Add(new TextBlock { Text = "玩家身份", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right };
+        var body = new Grid { ColumnSpacing = 24, VerticalAlignment = VerticalAlignment.Center };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var modes = new StackPanel { Orientation = Orientation.Vertical, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         _modeMs = new RadioButton { Content = "正版", GroupName = "IdentityMode" };
         _modeThird = new RadioButton { Content = "第三方", GroupName = "IdentityMode" };
         _modeOffline = new RadioButton { Content = "离线", GroupName = "IdentityMode" };
@@ -30,9 +33,6 @@ public sealed partial class LaunchPage
             modes.Children.Add(mode);
             mode.Checked += (_, _) => { if (!_identitySync) UpdateIdentity(); };
         }
-        IdentityHost.Children.Add(modes);
-
-        var body = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
         var avatarArea = new StackPanel { Spacing = 4, Width = 92, HorizontalAlignment = HorizontalAlignment.Center };
         var avatarHost = new Border { Width = 76, Height = 76, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 128, 128, 128)), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(80, 128, 128, 128)), BorderThickness = new Thickness(1) };
         var avatarGrid = new Grid();
@@ -67,7 +67,8 @@ public sealed partial class LaunchPage
         _offlineBox.LostFocus += (_, _) => SaveOfflineName();
         avatarArea.Children.Add(_offlineBox);
         body.Children.Add(avatarArea);
-        body.Children.Add(new TextBlock { Text = "选择身份类型后点击头像上的 +。登录后头像与玩家名显示在此处，右键头像打开账号/皮肤菜单。", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 260 });
+        Grid.SetColumn(modes, 1);
+        body.Children.Add(modes);
         IdentityHost.Children.Add(body);
         SelectMode(PlayerAccountService.Current.Mode);
     }
@@ -173,8 +174,8 @@ public sealed partial class LaunchPage
         }
         if (_identityName != null)
         {
-            _identityName.Content = active ? account.Name : mode switch { "microsoft" => "点击 + 登录正版", "thirdparty" => "点击 + 第三方登录", _ => "点击 + 设置离线身份" };
-            _identityName.Visibility = active || mode == "offline" ? Visibility.Visible : Visibility.Collapsed;
+            _identityName.Content = active ? account.Name : "";
+            _identityName.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         }
         if (_offlineBox != null && (!active || mode != "offline")) _offlineBox.Visibility = Visibility.Collapsed;
         if (PlayerAvatar != null) PlayerAvatar.Source = UiHelpers.LoadBitmap(_context.AvatarPath) ?? UiHelpers.LoadBitmap(IOPath.Combine(AppContext.BaseDirectory, "Assets", "HomeAvatar.png"));
@@ -203,7 +204,7 @@ public sealed partial class LaunchPage
     private DispatcherTimer? _perfTimer;
     private TextBlock? _cpuText, _ramText;
     private Polyline? _cpuLine, _ramLine;
-    private Canvas? _perfCanvas;
+    private Canvas? _cpuCanvas, _ramCanvas;
     private readonly double[] _cpuHistory = new double[60];
     private readonly double[] _ramHistory = new double[60];
     private ulong _lastIdle, _lastKernel, _lastUser;
@@ -214,18 +215,20 @@ public sealed partial class LaunchPage
     {
         PerformanceHost.Children.Clear();
         PerformanceHost.Children.Add(new TextBlock { Text = "性能监视器", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        var labels = new Grid { ColumnSpacing = 12 };
-        labels.ColumnDefinitions.Add(new ColumnDefinition()); labels.ColumnDefinitions.Add(new ColumnDefinition());
         _cpuText = new TextBlock { Text = "CPU: --%", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        _ramText = new TextBlock { Text = "RAM: -- / -- GB", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        Grid.SetColumn(_ramText, 1); labels.Children.Add(_cpuText); labels.Children.Add(_ramText);
-        PerformanceHost.Children.Add(labels);
-        _perfCanvas = new Canvas { Height = 94, HorizontalAlignment = HorizontalAlignment.Stretch };
-        _perfCanvas.SizeChanged += (_, _) => DrawPerformance();
+        _ramText = new TextBlock { Text = "RAM: -- / -- GB · --%", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        PerformanceHost.Children.Add(_cpuText);
+        _cpuCanvas = new Canvas { Height = 68, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _cpuCanvas.SizeChanged += (_, _) => DrawPerformance();
         _cpuLine = new Polyline { Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 37, 99, 235)), StrokeThickness = 2 };
         _ramLine = new Polyline { Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129)), StrokeThickness = 2 };
-        _perfCanvas.Children.Add(_cpuLine); _perfCanvas.Children.Add(_ramLine);
-        PerformanceHost.Children.Add(_perfCanvas);
+        _cpuCanvas.Children.Add(_cpuLine);
+        PerformanceHost.Children.Add(_cpuCanvas);
+        PerformanceHost.Children.Add(_ramText);
+        _ramCanvas = new Canvas { Height = 68, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _ramCanvas.SizeChanged += (_, _) => DrawPerformance();
+        _ramCanvas.Children.Add(_ramLine);
+        PerformanceHost.Children.Add(_ramCanvas);
     }
 
     private void StartPerformance()
@@ -246,21 +249,22 @@ public sealed partial class LaunchPage
         for (int i = 0; i < 59; i++) { _cpuHistory[i] = _cpuHistory[i + 1]; _ramHistory[i] = _ramHistory[i + 1]; }
         _cpuHistory[59] = cpu; _ramHistory[59] = total > 0 ? used / total * 100 : 0;
         if (_cpuText != null) _cpuText.Text = $"CPU: {cpu:F0}%";
-        if (_ramText != null) _ramText.Text = $"RAM: {used / 1024.0 / 1024 / 1024:F1} / {total / 1024.0 / 1024 / 1024:F1} GB";
+        var ramPercent = total > 0 ? used * 100.0 / total : 0;
+        if (_ramText != null) _ramText.Text = $"RAM: {used / 1024.0 / 1024 / 1024:F1} / {total / 1024.0 / 1024 / 1024:F1} GB · {ramPercent:F0}%";
         _perfTick++;
         DrawPerformance();
     }
 
     private void DrawPerformance()
     {
-        if (_perfCanvas == null || _cpuLine == null || _ramLine == null || _perfCanvas.ActualWidth <= 1) return;
-        var w = _perfCanvas.ActualWidth; var h = _perfCanvas.ActualHeight;
+        if (_cpuCanvas == null || _ramCanvas == null || _cpuLine == null || _ramLine == null) return;
         _cpuLine.Points.Clear(); _ramLine.Points.Clear();
         for (int i = 0; i < 60; i++)
         {
-            var x = w * i / 59;
-            _cpuLine.Points.Add(new Windows.Foundation.Point(x, h - Math.Clamp(_cpuHistory[i], 0, 100) / 100 * h));
-            _ramLine.Points.Add(new Windows.Foundation.Point(x, h - Math.Clamp(_ramHistory[i], 0, 100) / 100 * h));
+            if (_cpuCanvas.ActualWidth > 1)
+                _cpuLine.Points.Add(new Windows.Foundation.Point(_cpuCanvas.ActualWidth * i / 59, _cpuCanvas.ActualHeight - Math.Clamp(_cpuHistory[i], 0, 100) / 100 * _cpuCanvas.ActualHeight));
+            if (_ramCanvas.ActualWidth > 1)
+                _ramLine.Points.Add(new Windows.Foundation.Point(_ramCanvas.ActualWidth * i / 59, _ramCanvas.ActualHeight - Math.Clamp(_ramHistory[i], 0, 100) / 100 * _ramCanvas.ActualHeight));
         }
     }
 
