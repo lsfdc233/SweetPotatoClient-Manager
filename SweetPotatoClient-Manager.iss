@@ -2,7 +2,7 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 ; Non-commercial use only.
 
-#define MyAppName "神秘红薯管理器"
+#define MyAppName "SweetPotato Manager"
 #define MyAppVersion "0.3.5-03520"
 #define MyAppPublisher "LiSFeDCo_"
 #define MyAppURL "https://www.lsfstudio.top"
@@ -21,7 +21,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={autopf}\SweetPotato Manager
 UninstallDisplayIcon={app}\{#MyAppExeName}
 ; "ArchitecturesAllowed=x64compatible" specifies that Setup cannot run on anything but x64 and Windows 11 on Arm.
 ArchitecturesAllowed=x64compatible
@@ -36,7 +36,7 @@ LicenseFile=LICENSE
 ;PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=.
-OutputBaseFilename=神秘红薯管理器 v{#MyAppVersion}
+OutputBaseFilename=SweetPotato Manager v{#MyAppVersion}
 SetupIconFile=icon.ico
 SolidCompression=yes
 WizardStyle=modern polar

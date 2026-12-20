@@ -25,3 +25,5 @@ signing/password.txt
 # Tailscale reference source (local build input)
 /tailscale/
 
+
+/SweetPotato Manager v*.exe

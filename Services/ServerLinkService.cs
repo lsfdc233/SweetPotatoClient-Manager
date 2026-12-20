@@ -32,7 +32,7 @@ public sealed class ServerLinkResult
 }
 
 /// <summary>
-/// SweetPotatoClient Manager ↔ 服务器 Bukkit 桥接插件的 HTTPS/HTTP 协议。
+/// SweetPotato Manager ↔ 服务器 Bukkit 桥接插件的 HTTPS/HTTP 协议。
 /// 初始化/重登录为 boot=true，不走 Cookie 强制校验；其余请求同时上报玩家名和 Cookie。
 /// </summary>
 public sealed class ServerLinkService

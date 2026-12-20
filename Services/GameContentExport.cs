@@ -88,7 +88,7 @@ public sealed class GameContentExportRequest
     public string PackName { get; init; } = "";
     public string PackVersion { get; init; } = "1.0.0";
     public string Author { get; init; } = "";
-    public string Summary { get; init; } = "由神秘红薯管理器导出的整合包。";
+    public string Summary { get; init; } = "由SweetPotato Manager导出的整合包。";
     public GameContentExportFormat Format { get; init; } = GameContentExportFormat.CurseForgeZip;
     public IReadOnlyCollection<string> Categories { get; init; } = [];
     public bool IncludeDisabledMods { get; init; }
@@ -443,7 +443,7 @@ public static class GameContentExportService
         var author = CleanLine(request.Author).Trim();
         if (author.Length > 80) author = author[..80];
         var summary = CleanLine(request.Summary).Trim();
-        if (summary.Length == 0) summary = "由神秘红薯管理器导出的整合包。";
+        if (summary.Length == 0) summary = "由SweetPotato Manager导出的整合包。";
         if (summary.Length > 300) summary = summary[..300];
 
         var selected = new HashSet<string>(request.Categories ?? [], StringComparer.OrdinalIgnoreCase);

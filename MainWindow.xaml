@@ -6,7 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    Title="SweetPotatoClient Manager">
+    Title="SweetPotato Manager">
 
     <Grid x:Name="RootGrid" Background="Transparent">
         <Grid.RowDefinitions>
@@ -20,7 +20,7 @@
             <StackPanel x:Name="Brand" Orientation="Horizontal" Spacing="10" Margin="16,0,0,0"
                         VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False">
                 <Image Source="ms-appx:///icon.ico" Width="22" Height="22"/>
-                <TextBlock x:Name="BrandName" Text="神秘红薯管理器" FontSize="14" VerticalAlignment="Center"/>
+                <TextBlock x:Name="BrandName" Text="SweetPotato Manager" FontSize="14" VerticalAlignment="Center"/>
             </StackPanel>
             <AutoSuggestBox x:Name="WindowSearch" Width="460" VerticalAlignment="Center" HorizontalAlignment="Center"
                             QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索管理器功能"

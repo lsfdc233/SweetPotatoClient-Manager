@@ -38,7 +38,7 @@
                             <Image Source="ms-appx:///icon.ico" Stretch="UniformToFill"/>
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                            <TextBlock Text="SweetPotatoClient Manager" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
+                            <TextBlock Text="SweetPotato Manager" FontSize="24" FontWeight="SemiBold" Foreground="White"/>
                             <TextBlock x:Name="VersionText" Text="v0.3.1-03118" FontSize="12" Foreground="#BFDBFE"/>
                         </StackPanel>
                         <Button Grid.Column="2" Background="White" Foreground="#103B78" RequestedTheme="Light"

@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
         _context.StateChanged += UpdateChrome;
         Activated += (_, e) => IsWindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
 
-        Title = "SweetPotatoClient Manager";
+        Title = "SweetPotato Manager";
         PaneVersion.Text = AppInfo.Version;
         ResizeAndCenter(1280, 820);
         ApplyBackdrop();

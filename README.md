@@ -1,4 +1,4 @@
-# SweetPotatoClient-Manager
+# SweetPotato Manager
 
 SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
