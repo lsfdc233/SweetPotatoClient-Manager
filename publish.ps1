@@ -21,6 +21,10 @@ robocopy $Source $Target /MIR /XD (Join-Path $Source "Config") /NFL /NDL /NJH /N
 if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }
 Remove-Item (Join-Path $Target "Config") -Recurse -Force -ErrorAction SilentlyContinue
 
+# 随包附带公开条款与隐私声明
+$Legal = Join-Path $Root "legal"
+if (Test-Path $Legal) { Copy-Item $Legal (Join-Path $Target "legal") -Recurse -Force }
+
 $Size = [math]::Round(((Get-ChildItem $Target -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 2)
 $Count = (Get-ChildItem $Target -Recurse -File | Measure-Object).Count
 Write-Host "Output: $Target"
