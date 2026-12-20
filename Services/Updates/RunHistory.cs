@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using SweetPotatoManager.Services.Diagnostics;
 
 namespace SweetPotatoManager.Services.Updates;
 
@@ -7,6 +9,12 @@ public enum RunResult { Unknown, Success, Failure }
 public sealed record GameRun(DateTimeOffset Start, DateTimeOffset End, RunStatus Status, bool Estimated,
     bool World, string Summary, string[] Sources, string[] Evidence, string? StateKey)
 {
+    /// <summary>失败分类（仅异常运行）；旧运行在扫描时根据证据即时重算。</summary>
+    public FailureDiagnosis? Failure { get; init; }
+    /// <summary>仅管理器启动的失败运行会与最近一次成功运行比较；外部启动保持无比较。</summary>
+    public RunComparison? Comparison { get; init; }
+    /// <summary>关联的 LaunchRecord 标识（Start.UtcTicks），旧启动记录同样可关联。</summary>
+    public string? LaunchId { get; init; }
     public RunResult Result => Status switch
     {
         RunStatus.Unknown => RunResult.Unknown,
@@ -22,7 +30,8 @@ public sealed record GameRun(DateTimeOffset Start, DateTimeOffset End, RunStatus
 }
 
 public sealed record RunScan(List<GameRun> Runs, int Parsed, List<string> Skipped);
-public sealed record LaunchRecord(DateTimeOffset Start, string? StateKey, DateTimeOffset? End = null, int? Code = null)
+public sealed record LaunchRecord(DateTimeOffset Start, string? StateKey = null, DateTimeOffset? End = null, int? Code = null,
+    LaunchDiagnostics? Launch = null)
 {
     public void Write(string root)
     {
@@ -93,7 +102,9 @@ public static class RunHistory
                     skipped.Add(Path.GetFileName(path));
                 }
             }
-        return new(Merge(next.Values.SelectMany(x => x.Runs).ToList(), launches), parsed, skipped);
+        var runs = Merge(next.Values.SelectMany(x => x.Runs).ToList(), launches);
+        runs = Enrich(runs, launches, store, ct);
+        return new(runs, parsed, skipped);
     }
 
     private static bool Near(DateTimeOffset a, DateTimeOffset b, int seconds) => (a - b).Duration().TotalSeconds <= seconds;
@@ -143,22 +154,99 @@ public static class RunHistory
         }
         foreach (var launch in launches.OrderBy(x => x.Start))
         {
-            var evidence = new RunEvidence { Source = "管理器启动记录", Launch = true,
-                Start = launch.Start, End = launch.End ?? launch.Start, StateKey = launch.StateKey, ExitCode = launch.Code,
-                Clues = launch.Code == null ? ["管理器已启动 Java 进程"] : [$"Java 进程退出码 {launch.Code}"] };
+            var launchId = launch.Start.UtcTicks.ToString(CultureInfo.InvariantCulture);
+            var diag = launch.Launch;
+            if (diag != null && (!diag.PrecheckPassed || !diag.ProcessStarted))
+            {
+                // 预检失败从未创建 Java 进程：这是独立的管理器证据，不能按时间并入附近日志
+                // （附近日志可能来自外部启动器），也不声称成功创建了 Java。
+                var clues = new List<string>();
+                foreach (var line in (diag.FailureDetail ?? "").Split('\n',
+                             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    if (clues.Count < 12) clues.Add(line);
+                if (clues.Count == 0 && !string.IsNullOrWhiteSpace(diag.FailureLabel)) clues.Add(diag.FailureLabel);
+                clues.Add("未创建 Java 进程（启动前检查未通过）");
+                sessions.Add([
+                    new RunEvidence
+                    {
+                        Source = "管理器启动记录", Launch = false, Crash = true, Early = true,
+                        Start = launch.Start, End = launch.End ?? launch.Start, StateKey = launch.StateKey,
+                        LaunchId = launchId, FailureKind = diag.FailureKind ?? "precheck-failed",
+                        FailureLabel = diag.FailureLabel ?? "启动前检查未通过", Clues = clues
+                    }
+                ]);
+                continue;
+            }
+            var evidence = new RunEvidence
+            {
+                Source = "管理器启动记录", Launch = true, Start = launch.Start, End = launch.End ?? launch.Start,
+                StateKey = launch.StateKey, ExitCode = launch.Code, LaunchId = launchId,
+                Clues = launch.Code == null ? ["管理器已启动 Java 进程"] : [$"Java 进程退出码 {launch.Code}"]
+            };
             var matches = sessions.Where(s => !s.Any(x => x.Source == evidence.Source) &&
                 s[0].Start >= launch.Start.AddSeconds(-1) && Near(s[0].Start, launch.Start, 90) &&
                 (launch.End == null || s[0].End <= launch.End.Value.AddSeconds(3))).ToList();
             if (matches.Count == 1)
             {
-                // Do not attribute a nearby external run when the manager stopped observing the process.
-                if (launch.End == null || launches.Any(x => x != launch && x.Start >= launch.Start && x.Start <= launch.End))
-                    evidence.StateKey = null;
+                // 只有管理器完整观察了进程退出，且期间没有另一次启动，才把启动前组合归给日志会话。
+                // 否则仍保留管理器启动证据，但把 StateKey 留空，避免把外部启动的日志当成已知组合。
+                var observed = launch.End != null && launch.Code != null;
+                var overlapped = launch.End != null && launches.Any(x => !ReferenceEquals(x, launch) &&
+                    x.Start <= launch.End.Value && (x.End ?? DateTimeOffset.MaxValue) >= launch.Start);
+                if (!observed || overlapped) evidence.StateKey = null;
                 matches[0].Add(evidence);
             }
             else sessions.Add([evidence]);
         }
         return sessions.Select(Combine).OrderByDescending(x => x.End).ToList();
+    }
+
+    private static List<GameRun> Enrich(List<GameRun> runs, List<LaunchRecord> launches, UpdateStore store, CancellationToken ct)
+    {
+        if (runs.Count == 0) return runs;
+        var launchById = new Dictionary<string, LaunchRecord>(StringComparer.Ordinal);
+        foreach (var launch in launches)
+            launchById[launch.Start.UtcTicks.ToString(CultureInfo.InvariantCulture)] = launch;
+        var snapshots = new Dictionary<string, Snapshot?>(StringComparer.Ordinal);
+        Snapshot? SnapshotOf(string key)
+        {
+            if (!snapshots.TryGetValue(key, out var snapshot)) snapshots[key] = snapshot = store.SnapshotForState(key);
+            return snapshot;
+        }
+        var result = new List<GameRun>(runs.Count);
+        var successes = new List<GameRun>();
+        foreach (var run in runs.OrderBy(x => x.Start).ThenBy(x => x.End))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (run.Result == RunResult.Success)
+            {
+                successes.Add(run);
+                result.Add(run);
+                continue;
+            }
+            if (run.Result != RunResult.Failure || run.LaunchId == null)
+            {
+                // 外部启动/仅日志的运行没有启动时配置证据，不做差异推断。
+                result.Add(run);
+                continue;
+            }
+            var baseline = successes.Where(x => x.Start < run.Start)
+                .OrderByDescending(x => x.End).ThenByDescending(x => x.Start).FirstOrDefault();
+            if (baseline == null)
+            {
+                result.Add(run with { Summary = run.Summary + " · 此前没有成功证据运行，无法对比" });
+                continue;
+            }
+            launchById.TryGetValue(run.LaunchId, out var currentLaunch);
+            LaunchRecord? baselineLaunch = null;
+            if (baseline.LaunchId != null) launchById.TryGetValue(baseline.LaunchId, out baselineLaunch);
+            var comparison = RunComparisonBuilder.Compare(baseline.Start,
+                run.StateKey, run.StateKey == null ? null : SnapshotOf(run.StateKey),
+                baseline.StateKey, baseline.StateKey == null ? null : SnapshotOf(baseline.StateKey),
+                currentLaunch?.Launch, baselineLaunch?.Launch, baseline.LaunchId == null);
+            result.Add(run with { Comparison = comparison, Summary = run.Summary + " · " + comparison.Describe() });
+        }
+        return result.OrderByDescending(x => x.End).ToList();
     }
 
     private static GameRun Combine(List<RunEvidence> entries)
@@ -170,7 +258,13 @@ public static class RunHistory
         var status = crash ? ready || entries.Any(x => x.Runtime) ? RunStatus.RuntimeCrash :
             entries.Any(x => x.Early || x.Launch) ? RunStatus.LaunchFailure : RunStatus.Crash :
             stopped && ready ? RunStatus.Stopped : world ? RunStatus.World : ready ? RunStatus.Started : RunStatus.Unknown;
-        var summary = crash ? GameLog.Diagnosis(entries) : status switch
+        var explicitEvidence = entries.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.FailureKind));
+        var exitCode = entries.Select(x => x.ExitCode).FirstOrDefault(x => x != null);
+        var details = explicitEvidence == null ? [] : explicitEvidence.Clues
+            .Where(x => x != "未创建 Java 进程（启动前检查未通过）").ToArray();
+        var failure = crash ? FailureClassifier.Classify(entries.SelectMany(x => x.Clues), exitCode,
+            explicitEvidence?.FailureKind, explicitEvidence?.FailureLabel, details) : null;
+        var summary = failure?.Label ?? status switch
         {
             RunStatus.Stopped => world ? "已进入世界 · 正常退出" : "启动完成 · 正常退出",
             RunStatus.Unknown => "未发现明确的启动完成或崩溃证据",
@@ -181,6 +275,10 @@ public static class RunHistory
         return new(entries.Min(x => x.Start), end, status, entries.All(x => x.Estimated), world, summary,
             entries.Select(x => x.Source).Distinct().ToArray(),
             entries.OrderByDescending(x => x.Report).SelectMany(x => x.Clues).Distinct().ToArray(),
-            entries.Select(x => x.StateKey).FirstOrDefault(x => x != null));
+            entries.Select(x => x.StateKey).FirstOrDefault(x => x != null))
+        {
+            Failure = failure,
+            LaunchId = entries.Select(x => x.LaunchId).FirstOrDefault(x => x != null)
+        };
     }
 }

@@ -159,6 +159,35 @@ public sealed class UpdateStore
 
     public IEnumerable<string> Snapshots() => Directory.Exists(History)
         ? Directory.EnumerateFiles(History, "*.json").OrderDescending() : [];
+
+    /// <summary>按组合标识找回带 Mod 的启动前快照；用于失败运行与上次成功运行的差异分析。</summary>
+    public Snapshot? SnapshotForState(string key)
+    {
+        if (key is not { Length: 64 } || !key.All(Uri.IsHexDigit)) return null;
+        bool Match(string path, out Snapshot? snapshot)
+        {
+            snapshot = null;
+            try
+            {
+                var candidate = Load<Snapshot>(path);
+                if (!candidate.IncludesMods || StateKey(candidate) != key) return false;
+                snapshot = candidate;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+        var direct = Path.Combine(History, key.ToLowerInvariant() + ".json");
+        if (File.Exists(direct) && Match(direct, out var known)) return known;
+        foreach (var path in Snapshots())
+        {
+            if (Match(path, out var snapshot)) return snapshot;
+        }
+        return null;
+    }
+
     public string Record(Snapshot entry)
     {
         var path = Path.Combine(History, $"{entry.Time.UtcTicks}-{Guid.NewGuid():N}.json");

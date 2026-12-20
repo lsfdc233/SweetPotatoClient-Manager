@@ -64,6 +64,22 @@ public sealed partial class GameOptionsPage : Page
 
     private static string FormatSize(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024.0 / 1024:F1} MB" : bytes >= 1024 ? $"{bytes / 1024.0:F1} KB" : bytes + " B";
 
+    private async void ImportClicked(object sender, RoutedEventArgs e)
+    {
+        var dir = GameDir;
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            await UiHelpers.ShowAsync(XamlRoot, "导入整合包", "未找到游戏目录，请先选择 SweetPotatoClient 实例。");
+            return;
+        }
+        if (_context.StartingGame || _context.IsGameRunning)
+        {
+            await UiHelpers.ShowAsync(XamlRoot, "导入整合包", "游戏正在运行或启动中，请退出游戏后再导入整合包。");
+            return;
+        }
+        ModpackImportWindow.Open(dir);
+    }
+
     private void OpenClicked(object sender, RoutedEventArgs e)
     {
         var dir = GameDir;

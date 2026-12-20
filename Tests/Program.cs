@@ -24,6 +24,22 @@ try
             Console.WriteLine($"{run.Start.LocalDateTime:MM-dd HH:mm:ss} — {run.End.LocalDateTime:HH:mm:ss} {run.Label} {run.Summary} ({run.Sources.Length})");
         return;
     }
+    if (args is ["--diag-precheck", var precheckDir])
+    {
+        // 只做启动前检查，不创建 Java 进程；用于核对真实实例的依赖完整性。
+        var target = Path.GetFullPath(precheckDir);
+        var mcRoot = Directory.GetParent(target)?.Parent?.FullName ?? target;
+        var env = new SweetPotatoManager.Services.Diagnostics.LaunchEnvironment(target, Path.GetFileName(target),
+            "precheck", mcRoot, Path.Combine(target, "SweetPotatoClient.json"));
+        var plan = SweetPotatoManager.Services.Diagnostics.LaunchPlanning.Build(env, "Precheck", 4096, null, null, "precheck");
+        var java = plan.Diagnostics.Java;
+        Console.WriteLine($"Precheck: {(plan.Success ? "OK" : "FAILED")} · java={java?.Version} {java?.Vendor} {java?.Architecture} · {java?.Source}");
+        Console.WriteLine($"Reason: {java?.Reason}");
+        Console.WriteLine($"classpath={plan.Diagnostics.Classpath.Length} · module={plan.Diagnostics.ModulePath.Length} · natives={plan.Diagnostics.NativeJars.Length} · assets={plan.Diagnostics.AssetsChecked}");
+        foreach (var issue in plan.Diagnostics.Issues)
+            Console.WriteLine($"{(issue.Blocking ? "ERROR" : "WARN")} [{issue.Kind}] {issue.Message}");
+        return;
+    }
     if (args.Contains("--live"))
     {
         var live = new RepositoryService();
@@ -61,6 +77,7 @@ try
         }
         return;
     }
+    DiagnosticsTests.Run(Path.Combine(root, "diagnostics-tests"), Check);
     HomeTests.Run(Path.Combine(root,"home-tests"),Check);
     HistoryTests.Run(Path.Combine(root,"history-tests"), Check);
     await TimelineTests.Run(Path.Combine(root,"timeline-tests"), Check);

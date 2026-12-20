@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
+using SweetPotatoManager.Services.Diagnostics;
 
 namespace SweetPotatoManager.Services.Updates;
 
@@ -21,6 +22,9 @@ internal sealed class RunEvidence
     public List<string> Clues { get; set; } = [];
     public string? StateKey { get; set; }
     public int? ExitCode { get; set; }
+    public string? LaunchId { get; set; }
+    public string? FailureKind { get; set; }
+    public string? FailureLabel { get; set; }
 }
 
 // Only retain selected evidence. Launch arguments and chat are neither indexed nor displayed.
@@ -213,20 +217,7 @@ internal static class GameLog
 
     public static string Diagnosis(IEnumerable<RunEvidence> evidence)
     {
-        var text = string.Join('\n', evidence.SelectMany(x => x.Clues));
-        bool Has(string value) => text.Contains(value, StringComparison.OrdinalIgnoreCase);
-        if (Has("insufficient memory") || Has("Native memory allocation")) return "Java 无法分配本机内存";
-        if (Has("OutOfMemoryError")) return "Java 内存不足";
-        if (Has("Mod with id iris not found in ModList")) return "注册配置时未找到 Iris" +
-            (Has("sodium") ? " · 调用栈涉及 Sodium" : "");
-        if (Has("registering config options")) return "Mod 注册配置选项时出错";
-        if (Has("DuplicateModsFoundException")) return "检测到重复加载的 Mod";
-        if (Has("Missing mandatory dependencies") || Has("Incompatible mods found!")) return "Mod 依赖缺失或版本不兼容";
-        if (Has("UnsupportedClassVersionError")) return "Java 版本不兼容";
-        if (Has("MixinApplyError") || Has("InjectionError")) return "Mixin 注入失败";
-        if (Has("Rendering Block Entity") || Has("Rendering entity")) return "渲染实体或方块实体时出错";
-        if (Has("EXCEPTION_ACCESS_VIOLATION") || Has("Problematic frame:")) return "Java 虚拟机或本机库发生异常";
-        if (Has("AccessDeniedException")) return "文件访问被拒绝";
-        return "现有证据不足以判断原因";
+        // 日志证据的固定优先级；启动前失败由 RunHistory 用显式分类覆盖。
+        return FailureClassifier.Classify(evidence.SelectMany(x => x.Clues)).Label;
     }
 }

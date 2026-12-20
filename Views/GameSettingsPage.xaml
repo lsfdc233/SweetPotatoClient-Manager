@@ -3,7 +3,28 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     NavigationCacheMode="Required">
-    <Grid Padding="24,16,24,24" RowSpacing="4" MaxWidth="1360">
+    <Page.Resources>
+        <DataTemplate x:Key="ConfigListItemTemplate">
+            <Grid Padding="0,7" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="1">
+                    <TextBlock Text="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                </StackPanel>
+                <Border Grid.Column="1" VerticalAlignment="Top" Margin="0,2,0,0" Padding="6,1" CornerRadius="4"
+                        Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                    <TextBlock Text="{Binding Badge}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </Border>
+            </Grid>
+        </DataTemplate>
+        <SolidColorBrush x:Key="ConfigFieldHighlightFill" Color="#260078D7"/>
+        <SolidColorBrush x:Key="ConfigFieldHighlightStroke" Color="#CC0078D7"/>
+    </Page.Resources>
+    <Grid Padding="24,16,24,20" RowSpacing="4" MaxWidth="1500" HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -17,7 +38,124 @@
                 <Frame x:Name="OptionsFrame"/>
             </PivotItem>
             <PivotItem Header="配置文件" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-                <Grid x:Name="ConfigHost" Margin="0,8,0,0"/>
+                <Grid Margin="0,8,0,0" ColumnSpacing="20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="330"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 左：搜索、归属筛选与配置/结果列表 -->
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="SearchBox" PlaceholderText="搜索字段 / 中文名 / 配置名（Enter 直达）"
+                                     TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown" IsSpellCheckEnabled="False"/>
+                            <Button x:Name="ClearSearchButton" Grid.Column="1" Content="清除" Click="ClearSearch_Click"
+                                    Style="{ThemeResource SubtleButtonStyle}" Padding="8,5" Visibility="Collapsed"/>
+                        </Grid>
+                        <ComboBox x:Name="OwnerFilter" Grid.Row="1" HorizontalAlignment="Stretch"
+                                  SelectionChanged="OwnerFilter_SelectionChanged" PlaceholderText="全部归属"/>
+                        <ListView x:Name="FileList" Grid.Row="2" SelectionMode="Single" SelectionChanged="FileList_SelectionChanged"
+                                  HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ConfigListItemTemplate}"
+                                  ShowsScrollingPlaceholders="False"/>
+                        <Grid Grid.Row="3" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ListSummary" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <Button x:Name="RescanButton" Grid.Column="1" Click="Rescan_Click" VerticalAlignment="Top"
+                                    Style="{ThemeResource SubtleButtonStyle}" Padding="8,4" ToolTipService.ToolTip="重新扫描 mods、语言文件与 config 目录">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="12"/>
+                                    <TextBlock Text="重新扫描" FontSize="11"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+
+                    <!-- 右：配置编辑器 -->
+                    <Grid Grid.Column="1">
+                        <StackPanel x:Name="NoSelectionState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
+                            <FontIcon Glyph="&#xE70F;" FontSize="34" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                            <TextBlock Text="选择左侧配置文件，或搜索字段直达" FontSize="15"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+                            <TextBlock Text="支持 TOML、JSON/JSON5/JSONC、options.txt 与旧式键值配置；数组等复杂值仅只读预览。"
+                                       FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
+                                       MaxWidth="470" TextAlignment="Center"/>
+                        </StackPanel>
+                        <Grid x:Name="EditorHost" Visibility="Collapsed" RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock x:Name="FileTitleText" FontSize="22" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <Border x:Name="OwnerBadge" VerticalAlignment="Center" Padding="7,2" CornerRadius="4"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                            <TextBlock x:Name="OwnerBadgeText" Text="MINECRAFT" FontSize="10" FontWeight="SemiBold"
+                                                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+                                        </Border>
+                                        <Border x:Name="FormatBadge" VerticalAlignment="Center" Padding="7,2" CornerRadius="4"
+                                                Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                                            <TextBlock x:Name="FormatBadgeText" Text="TOML" FontSize="10"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="OwnerCaptionText" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+                                    <Button x:Name="ReloadButton" Content="重新读取" Click="Reload_Click"/>
+                                    <Button x:Name="SaveButton" Content="保存配置" Style="{StaticResource AccentButtonStyle}" Click="Save_Click"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Grid.Row="1" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="FilePathText" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="DocStatsText" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                                    <Button x:Name="ExpandAllButton" Content="展开全部" Click="ExpandAll_Click"
+                                            Style="{ThemeResource SubtleButtonStyle}" Padding="8,4" FontSize="11"/>
+                                    <Button x:Name="CollapseAllButton" Content="折叠全部" Click="CollapseAll_Click"
+                                            Style="{ThemeResource SubtleButtonStyle}" Padding="8,4" FontSize="11"/>
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Grid.Row="2" Spacing="6">
+                                <InfoBar x:Name="RunNotice" IsOpen="False" IsClosable="False" Severity="Informational"/>
+                                <InfoBar x:Name="DocNotice" IsOpen="False" IsClosable="False" Severity="Warning"/>
+                                <InfoBar x:Name="ActionNotice" IsOpen="False" IsClosable="True" Severity="Success"/>
+                            </StackPanel>
+                            <ScrollViewer x:Name="FieldsScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="FieldsHost" Spacing="8" Padding="0,4,10,24"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Grid>
             </PivotItem>
         </Pivot>
     </Grid>

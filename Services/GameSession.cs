@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Windowing;
+using SweetPotatoManager.Services.Diagnostics;
 using SweetPotatoManager.Services.Updates;
 
 namespace SweetPotatoManager.Services;
@@ -98,6 +100,7 @@ public sealed partial class ManagerContext
             else _dispatcher.TryEnqueue(() => { if (session == _sessionId) { PhaseText = text; GameChanged?.Invoke(); } });
         }
 
+        var startedAt = DateTimeOffset.Now;
         OnUi(() =>
         {
             StartingGame = true;
@@ -105,32 +108,39 @@ public sealed partial class ManagerContext
             PhaseText = "检查客户端文件";
             LastGameMessage = "";
             LastGameOutcome = GameExitOutcome.None;
-            GameStartedAt = DateTimeOffset.Now;
+            GameStartedAt = startedAt;
             ActiveServer = server?.Name;
             _gameWindow = IntPtr.Zero;
             GameChanged?.Invoke();
         });
+        async Task<LaunchPrecheckException> FailPrecheckAsync(LaunchDiagnostics diagnostics, string? key, DateTimeOffset at)
+        {
+            try { new LaunchRecord(at, key, at, null, diagnostics).Write(root); }
+            catch (Exception ex) { AppendSessionLog("未能保存启动诊断：" + ex.Message); }
+            var message = diagnostics.FailureLabel ?? "启动失败";
+            try
+            {
+                // 失败记录写入后按同一规则重算历史，得到“与上次成功运行相比”的摘要。
+                var scan = await Task.Run(() => RunHistory.Scan(new UpdateStore(root), CancellationToken.None),
+                    CancellationToken.None);
+                var run = scan.Runs.FirstOrDefault(x => x.LaunchId == at.UtcTicks.ToString(CultureInfo.InvariantCulture));
+                if (run != null)
+                {
+                    message = run.Summary;
+                    if (run.Comparison is { } comparison) AppendSessionLog("对比上次成功运行：" + comparison.Describe());
+                }
+            }
+            catch (Exception ex) { AppendSessionLog("未能生成启动失败对比：" + ex.Message); }
+            return new LaunchPrecheckException(diagnostics, message);
+        }
         try
         {
             var store = new UpdateStore(root);
             if (store.HasJournal) throw new IOException("上次更新中断，请先在「更新和下载」恢复更新。");
             Stage("检查客户端文件");
-            if (!File.Exists(version.JsonPath)) throw new FileNotFoundException("找不到版本 JSON", version.JsonPath);
             if (!SameClient() || State.Busy) throw new InvalidOperationException("实例已切换或正在处理其他任务，请稍后重试。");
             Stage("检查身份、Java 与内存");
             memory = Math.Clamp(memory, 512, 65536);
-            var launchVersion = version;
-            if (!string.IsNullOrWhiteSpace(config.GameJavaPath))
-            {
-                if (!File.Exists(config.GameJavaPath)) throw new FileNotFoundException("所选 Java 不存在，请重新选择。", config.GameJavaPath);
-                launchVersion = new MinecraftVersion
-                {
-                    Name = version.Name, Directory = version.Directory, Root = version.Root,
-                    JsonPath = version.JsonPath, JsonId = version.JsonId, JavaPath = config.GameJavaPath,
-                };
-            }
-            if (string.IsNullOrWhiteSpace(launchVersion.JavaPath) || !File.Exists(launchVersion.JavaPath))
-                throw new FileNotFoundException("找不到 Java，请检查客户端 jdk 目录或 JAVA_HOME");
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             Stage("记录启动前清单");
             string? stateKey = null;
@@ -144,20 +154,38 @@ public sealed partial class ManagerContext
             if (!SameClient() || State.Busy) throw new InvalidOperationException("实例已切换或正在处理其他任务，请稍后重试。");
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
 
-            Stage("生成启动参数");
+            // 预检只读取文件/探测 Java，不创建 Java 进程；只在全部通过后才获取进程对象。
+            Stage("检查 Java、依赖与启动参数");
+            var plan = await Task.Run(() => MinecraftLauncher.Prepare(
+                version, gameIdentity, memory, config.GameJavaPath, server?.Address, ct), ct);
+            foreach (var issue in plan.Diagnostics.Issues)
+                AppendSessionLog((issue.Blocking ? "预检失败：" : "预检提醒：") + issue.Message);
+            if (plan.Diagnostics.Java is { } selectedJava)
+                AppendSessionLog($"Java：{selectedJava.Describe()} · 来源：{selectedJava.Source} · 理由：{selectedJava.Reason}");
+            if (!plan.Success)
+                throw await FailPrecheckAsync(plan.Diagnostics, stateKey, startedAt);
+
             Stage("准备网络代理");
             await AcquireLaunchProxyAsync(ct);
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             ConfigStore.Update(c => { c.LaunchVersion = version.Name; c.MemoryMb = memory; });
             NotificationService.Show("开始启动游戏", version.Name);
-            var process = await MinecraftLauncher.LaunchAsync(launchVersion, gameIdentity, memory,
-                text => AppendSessionLog(text), server: server?.Address);
+            Process process;
+            try
+            {
+                process = MinecraftLauncher.Start(plan, text => AppendSessionLog(text));
+            }
+            catch (LaunchPrecheckException)
+            {
+                // Process.Start 失败时诊断已被标为未创建 Java，并带有失败分类。
+                throw await FailPrecheckAsync(plan.Diagnostics, stateKey, startedAt);
+            }
             if (ct.IsCancellationRequested)
             {
                 try { if (!process.HasExited) process.Kill(true); } catch { }
                 throw new OperationCanceledException(ct);
             }
-            var launch = new LaunchRecord(DateTimeOffset.Now, stateKey);
+            var launch = new LaunchRecord(DateTimeOffset.Now, stateKey, Launch: plan.Diagnostics);
             OnUi(() =>
             {
                 if (session != _sessionId) return;
@@ -275,6 +303,23 @@ public sealed partial class ManagerContext
             running && code == 0 ? "游戏已正常退出。" :
             running ? $"游戏异常退出（code={code}）。" :
             code == 0 ? "游戏进程在窗口出现前退出，证据不足。" : $"游戏启动失败（code={code}）。";
+        if (!cancelled && outcome is GameExitOutcome.LaunchFailed or GameExitOutcome.Crashed)
+        {
+            try
+            {
+                // 退出后按同一套证据规则重算：失败分类 + 与最近一次成功证据运行的 Mod/Java/参数对比。
+                var scan = await Task.Run(() => RunHistory.Scan(new UpdateStore(root), CancellationToken.None),
+                    CancellationToken.None);
+                var run = scan.Runs.FirstOrDefault(x => x.LaunchId == launch.Start.UtcTicks.ToString(CultureInfo.InvariantCulture));
+                if (run is { Result: RunResult.Failure })
+                {
+                    message = run.Summary;
+                    if (run.Failure is { } failure) AppendSessionLog($"失败分类：{failure.Code} · {failure.Label}");
+                    if (run.Comparison is { } comparison) AppendSessionLog("对比上次成功运行：" + comparison.Describe());
+                }
+            }
+            catch (Exception ex) { AppendSessionLog("未能生成失败分析：" + ex.Message); }
+        }
         AppendSessionLog(message + $" 运行 {(end - launch.Start).TotalSeconds:F1}s");
         OnUi(() =>
         {

@@ -3,6 +3,11 @@
 > 当前版本文档。`≤ v0.0.7-00731` 的旧 Java 更新器日志见
 > [old-version/changelog.md](old-version/changelog.md)。
 
+## v0.3.4-03437 · 完整账号/配置/整合包/诊断阶段
+
+- 合并子代理实现：Microsoft/第三方认证与皮肤披风、JSON5/归属/分组/中文名、mrpack/CurseForge 统一清单导入、Java 探测缓存/预检/失败对比、系统 Tailscale 自动会话。
+- 构建与回归测试通过；部分 PCL 高级功能与启动 token/authlib 注入仍未完成。
+
 ## v0.3.4-03437 · 系统 Tailscale 自动会话
 
 - 随游戏启动代理在系统 Tailscale 未连接时自动发起 login/auth-id 上报/连接确认/目标探测；系统连接退出后保留。
