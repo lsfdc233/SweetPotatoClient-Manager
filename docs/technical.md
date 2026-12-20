@@ -4,8 +4,8 @@
 
 历史时间线由 `UpdateEngine.Timeline` 读取当前实例，先归并运行与操作，再由 `HistoryTimeline.Filter` 筛选。组合按内容与受管基线复用，操作保留独立时间和来源。写入后核验结果随事务日志保存，`installed.json` 仍是提交标记。中断后可重放历史记录发布，浏览时间线不会自行执行恢复。
 
-> 适用：SweetPotatoClient-Manager `v0.3.3-03320`
-> 代码基线：`main` + v0.3.3-03320；文档提交后 HEAD 会前进
+> 适用：SweetPotatoClient-Manager `v0.3.4-03420`
+> 代码基线：`main` + v0.3.4-03420；文档提交后 HEAD 会前进
 > 旧版（≤ `v0.0.7-00731`）请看 [old-version/technical.md](old-version/technical.md)，不要混用。
 
 ## 1. 总体架构

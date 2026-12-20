@@ -174,6 +174,8 @@ public sealed partial class OverviewPage : Page
     {
         get
         {
+            var account = PlayerAccountService.Current;
+            if (account.LoggedIn) return account.Name;
             var c = ConfigStore.Current;
             return string.IsNullOrWhiteSpace(c.GamePlayerName) ? c.PlayerName : c.GamePlayerName;
         }

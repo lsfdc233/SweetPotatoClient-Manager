@@ -70,7 +70,8 @@ public sealed partial class ManagerContext
         if (StartingGame || IsGameRunning) throw new InvalidOperationException("游戏已在运行。");
         if (State.Busy) throw new InvalidOperationException("请等待当前任务结束。");
         var config = ConfigStore.Current;
-        var gameIdentity = string.IsNullOrWhiteSpace(config.GamePlayerName) ? player : config.GamePlayerName.Trim();
+        var account = PlayerAccountService.Current;
+        var gameIdentity = account.LoggedIn ? account.Name : string.IsNullOrWhiteSpace(config.GamePlayerName) ? player : config.GamePlayerName.Trim();
         if (string.IsNullOrWhiteSpace(gameIdentity)) throw new InvalidOperationException("请先设置游戏身份。");
         if (server?.Maintenance == true) throw new InvalidOperationException("服务器维护中。");
         string root = version.Directory;

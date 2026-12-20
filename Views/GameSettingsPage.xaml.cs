@@ -56,6 +56,7 @@ public sealed partial class GameSettingsPage : Page
         Loaded += (_, _) =>
         {
             StartFrame.Navigate(typeof(LaunchPage));
+            OptionsFrame.Navigate(typeof(GameOptionsPage));
             if (!_editorBuilt) { BuildEditor(); _editorBuilt = true; }
             LoadEntries();
             _context.GameChanged += GameChanged;
@@ -69,7 +70,7 @@ public sealed partial class GameSettingsPage : Page
 
     private void PivotChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_editorBuilt && SettingsPivot.SelectedIndex == 1 && _selected == null) LoadEntries();
+        if (_editorBuilt && SettingsPivot.SelectedIndex == 2 && _selected == null) LoadEntries();
     }
 
     private void GameChanged()

@@ -10,10 +10,13 @@
         </Grid.RowDefinitions>
         <TextBlock Text="游戏设置" Style="{StaticResource ListPageTitle}"/>
         <Pivot x:Name="SettingsPivot" Grid.Row="1" SelectionChanged="PivotChanged">
-            <PivotItem Header="启动设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <PivotItem Header="启动" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                 <Frame x:Name="StartFrame"/>
             </PivotItem>
-            <PivotItem Header="游戏设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <PivotItem Header="设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                <Frame x:Name="OptionsFrame"/>
+            </PivotItem>
+            <PivotItem Header="配置文件" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                 <Grid x:Name="ConfigHost" Margin="0,8,0,0"/>
             </PivotItem>
         </Pivot>

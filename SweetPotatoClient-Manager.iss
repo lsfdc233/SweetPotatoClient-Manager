@@ -3,7 +3,7 @@
 ; Non-commercial use only.
 
 #define MyAppName "神秘红薯管理器"
-#define MyAppVersion "0.3.3-03320"
+#define MyAppVersion "0.3.4-03420"
 #define MyAppPublisher "LiSFeDCo_"
 #define MyAppURL "https://www.lsfstudio.top"
 #define MyAppExeName "SweetPotatoClient-Manager.exe"

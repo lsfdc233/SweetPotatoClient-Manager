@@ -43,8 +43,11 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="6">
                             <StackPanel Orientation="Horizontal" Spacing="10">
-                                <Border Width="52" Height="52" CornerRadius="12" BorderBrush="#C0FFFFFF" BorderThickness="2">
-                                    <Image x:Name="PlayerAvatar" Stretch="UniformToFill"/>
+                                <Border Width="52" Height="52" CornerRadius="12" BorderBrush="#C0FFFFFF" BorderThickness="2" Background="#193F71">
+                                    <Grid>
+                                        <Image x:Name="PlayerAvatar" Stretch="UniformToFill"/>
+                                        <TextBlock x:Name="PackGlyph" Text="" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock x:Name="SelectedVersionText" Text="未选择实例" FontSize="24"
@@ -95,48 +98,12 @@
                 <Border Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel Spacing="10">
-                        <Grid>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
-                                <TextBlock Text="实例与 Java" FontSize="16" FontWeight="SemiBold"/>
-                            </StackPanel>
-                            <Button Content="刷新实例" HorizontalAlignment="Right" Style="{ThemeResource SubtleButtonStyle}"
-                                    Click="RefreshClicked"/>
-                        </Grid>
-                        <TextBlock Text="Java" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <TextBlock x:Name="JavaText" Text="-" FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Text="游戏目录" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <TextBlock x:Name="GameDirText" Text="-" FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    </StackPanel>
+                    <StackPanel x:Name="IdentityHost" Spacing="10"/>
                 </Border>
                 <Border Grid.Column="1" Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel Spacing="10">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE713;" FontSize="16"/>
-                            <TextBlock Text="玩家与内存" FontSize="16" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="150"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="5">
-                                <TextBlock Text="游戏身份" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                <TextBox x:Name="PlayerBox" PlaceholderText="Minecraft 游戏身份" MaxLength="16"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Spacing="5">
-                                <TextBlock Text="最大内存 (MB)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                <NumberBox x:Name="MemoryBox" Minimum="512" Maximum="65536"
-                                           SmallChange="512" LargeChange="2048" Value="4096"/>
-                            </StackPanel>
-                        </Grid>
-                        <Button x:Name="SaveIdentityButton" Content="保存游戏身份" HorizontalAlignment="Left" Click="SavePlayerClicked"/>
-                    </StackPanel>
+                    <StackPanel x:Name="PerformanceHost" Spacing="8"/>
                 </Border>
             </Grid>
 
