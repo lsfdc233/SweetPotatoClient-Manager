@@ -72,11 +72,14 @@
                             <TextBlock x:Name="SessionMessage" Foreground="#FFE7A8" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                         </StackPanel>
                         <StackPanel x:Name="LogPanel" Visibility="Collapsed" VerticalAlignment="Center" Spacing="1">
-                            <TextBlock x:Name="LogLine0" FontFamily="Cascadia Mono" FontSize="12" Foreground="#F4F8FF" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                            <TextBlock x:Name="LogLine1" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.86" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                            <TextBlock x:Name="LogLine2" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.68" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                            <TextBlock x:Name="LogLine3" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine0" Opacity="0.5" FontFamily="Cascadia Mono" FontSize="12" Foreground="#F4F8FF" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine1" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.67" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine2" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="0.84" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <TextBlock x:Name="LogLine3" FontFamily="Cascadia Mono" FontSize="12" Foreground="#DCE9FF" Opacity="1" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                         </StackPanel>
+                        <Button x:Name="SessionDetails" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                Background="Transparent" BorderThickness="0" Visibility="Collapsed" Click="SessionDetailsClicked"
+                                AutomationProperties.Name="查看本次运行详情" ToolTipService.ToolTip="查看本次运行详情"/>
                     </Grid>
                     <StackPanel x:Name="Actions" Grid.Row="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                         <Border Background="White" CornerRadius="10" RequestedTheme="Light">
@@ -86,11 +89,11 @@
                                     <ColumnDefinition Width="50"/>
                                 </Grid.ColumnDefinitions>
                                 <Button x:Name="Play" Grid.Column="0" Background="Transparent" Foreground="#103B78"
-                                        BorderThickness="0" MinHeight="44" MinWidth="178" Padding="14,0,8,0" FontWeight="SemiBold"
+                                        BorderThickness="0" MinHeight="44" Width="196" Padding="14,0,8,0" FontWeight="SemiBold"
                                         Click="PlayClicked" AutomationProperties.Name="游戏启动">
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                                         <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="16"/>
-                                        <TextBlock x:Name="PlayText" Text="启动游戏" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="PlayText" MaxWidth="145" TextTrimming="CharacterEllipsis" Text="启动游戏" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="GearButton" Grid.Column="1" Background="Transparent" Foreground="#103B78"

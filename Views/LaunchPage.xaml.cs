@@ -11,6 +11,138 @@ public sealed partial class LaunchPage : Page
     private MinecraftVersion? _version;
     private bool _identityBuilt;
     private bool _perfBuilt;
+    private bool _readingRuntime;
+    private int _javaRequest;
+
+    internal void FocusJava()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            JavaInput.StartBringIntoView();
+            JavaInput.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void RuntimeError(string message)
+    {
+        LaunchInfo.Severity = InfoBarSeverity.Error;
+        LaunchInfo.Message = message;
+        LaunchInfo.IsOpen = true;
+    }
+
+    private void MemoryChanged(NumberBox sender, NumberBoxValueChangedEventArgs e)
+    {
+        if (!_readingRuntime && IsLoaded && !_context.SessionActive) CommitMemory();
+    }
+
+    private bool CommitMemory()
+    {
+        try
+        {
+            ConfigStore.SetLaunchMemory(MemoryInput.Value);
+            MemoryText.Text = $"内存：{ConfigStore.Current.MemoryMb} MB";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            RuntimeError($"上次有效内存为 {ConfigStore.Current.MemoryMb} MB。{ex.Message}");
+            return false;
+        }
+    }
+
+    private void AdvancedChanged(NumberBox sender, NumberBoxValueChangedEventArgs e) => SaveAdvanced();
+    private void AdvancedToggled(object sender, RoutedEventArgs e) => SaveAdvanced();
+
+    private void SaveAdvanced()
+    {
+        if (_readingRuntime || !IsLoaded || _context.SessionActive) return;
+        var old = ConfigStore.Current.LaunchOptions();
+        try
+        {
+            static int Integer(double value) => double.IsFinite(value) && value == Math.Truncate(value)
+                ? checked((int)value) : throw new ArgumentException("请输入整数。");
+            ConfigStore.SetLaunchOptions(new(Integer(InitialMemory.Value), OverrideSize.IsOn,
+                Integer(GameWidth.Value), Integer(GameHeight.Value), Fullscreen.IsOn));
+            GameWidth.IsEnabled = GameHeight.IsEnabled = OverrideSize.IsOn;
+            if (old == ConfigStore.Current.LaunchOptions()) return;
+            LaunchInfo.Severity = InfoBarSeverity.Success;
+            LaunchInfo.Message = "已保存，将在下次启动游戏时生效。";
+            LaunchInfo.IsOpen = true;
+        }
+        catch (Exception ex)
+        {
+            RefreshPage();
+            RuntimeError("高级设置未保存，已恢复上次有效值。" + ex.Message);
+        }
+    }
+
+    private void RuntimeToggled(object sender, RoutedEventArgs e)
+    {
+        if (_readingRuntime || !IsLoaded || (_context.SessionActive && !ReferenceEquals(sender, MinimizeOnStart))) return;
+        var config = ConfigStore.Current;
+        var old = (config.ProxyOnGameLaunch, config.MinimizeOnLaunch);
+        try
+        {
+            ConfigStore.Update(c => { c.ProxyOnGameLaunch = ProxyOnStart.IsOn; c.MinimizeOnLaunch = MinimizeOnStart.IsOn; });
+        }
+        catch (Exception ex)
+        {
+            (config.ProxyOnGameLaunch, config.MinimizeOnLaunch) = old;
+            RefreshPage();
+            RuntimeError("启动选项未保存：" + ex.Message);
+        }
+    }
+
+    private async void PickJavaClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".exe");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(AppServices.MainWindow!));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null || !IsLoaded || _context.SessionActive) return;
+            if (!new[] { "java.exe", "javaw.exe" }.Contains(file.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                RuntimeError("请选择 Java 安装目录 bin 下的 java.exe 或 javaw.exe。");
+                return;
+            }
+            SetJava(file.Path);
+        }
+        catch (Exception ex) { RuntimeError(ex.Message); }
+    }
+
+    private void AutoJavaClicked(object sender, RoutedEventArgs e) => SetJava("");
+
+    private void SetJava(string path)
+    {
+        if (_context.SessionActive) return;
+        var old = ConfigStore.Current.GameJavaPath;
+        try { ConfigStore.Update(c => c.GameJavaPath = path); }
+        catch (Exception ex) { ConfigStore.Current.GameJavaPath = old; RuntimeError(ex.Message); return; }
+        RefreshPage();
+    }
+
+    private async void ShowJava(MinecraftVersion? version, string path)
+    {
+        var request = ++_javaRequest;
+        JavaHint.Text = version == null ? "选择客户端后可检测 Java。" : "正在检测 Java…";
+        if (version == null) return;
+        try
+        {
+            var selection = await Task.Run(() =>
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(version.JsonPath));
+                int? min = json.RootElement.TryGetProperty("javaVersion", out var j) &&
+                    j.TryGetProperty("majorVersion", out var m) && m.TryGetInt32(out var value) ? value : null;
+                return Services.Diagnostics.JavaDiagnostics.Detect(version.Directory, version.Root, min, path, persist: false);
+            });
+            if (request == _javaRequest)
+                JavaHint.Text = selection is { Available: true } ? $"{selection.Describe()} · {selection.Reason} · {selection.Path}"
+                    : selection?.Error ?? "未检测到合适的 Java，请手动选择。";
+        }
+        catch (Exception ex) { if (request == _javaRequest) JavaHint.Text = ex.Message; }
+    }
 
     public LaunchPage()
     {
@@ -50,6 +182,22 @@ public sealed partial class LaunchPage : Page
             SelectedVersionText.Text = _version.Name;
             VersionTypeText.Text = _version.JsonId;
         }
+        _readingRuntime = true;
+        try
+        {
+            MemoryInput.Value = config.MemoryMb;
+            InitialMemory.Value = config.InitialMemoryMb;
+            OverrideSize.IsOn = config.OverrideGameSize;
+            GameWidth.Value = config.GameWidth;
+            GameHeight.Value = config.GameHeight;
+            Fullscreen.IsOn = config.GameFullscreen;
+            GameWidth.IsEnabled = GameHeight.IsEnabled = config.OverrideGameSize;
+            JavaInput.Text = config.GameJavaPath;
+            ProxyOnStart.IsOn = config.ProxyOnGameLaunch;
+            MinimizeOnStart.IsOn = config.MinimizeOnLaunch;
+        }
+        finally { _readingRuntime = false; }
+        ShowJava(_version, config.GameJavaPath);
         ApplyPackIcon();
         UpdateIdentity();
     }
@@ -81,19 +229,19 @@ public sealed partial class LaunchPage : Page
             LaunchInfo.IsOpen = true;
             return;
         }
+        if (!CommitMemory()) return;
         LogBox.Text = "";
         LaunchInfo.Severity = InfoBarSeverity.Informational;
         LaunchInfo.Message = "正在准备启动…";
         LaunchInfo.IsOpen = true;
         try
         {
-            await _context.StartAsync(version, PlayerAccountService.Current.Name, ConfigStore.Current.MemoryMb, AppendLog);
-            LaunchInfo.Message = "SweetPotatoClient 已启动。";
-            LaunchInfo.Severity = InfoBarSeverity.Success;
+            await _context.StartAsync(version, PlayerAccountService.Current.Name, ConfigStore.Current.MemoryMb);
+            LaunchInfo.Message = _context.PhaseText;
+            LaunchInfo.Severity = InfoBarSeverity.Informational;
         }
         catch (Exception ex)
         {
-            AppendLog("启动失败：" + ex.Message);
             LaunchInfo.Severity = InfoBarSeverity.Error;
             LaunchInfo.Message = ex.Message;
         }
@@ -102,24 +250,30 @@ public sealed partial class LaunchPage : Page
 
     private void SyncLaunch()
     {
-        LaunchButton.IsEnabled = _version != null && !_context.IsGameRunning || _context.StartingGame;
+        var locked = _context.SessionActive;
+        IdentityOptions.IsEnabled = RuntimeOptions.IsEnabled = InstallAction.IsEnabled =
+            ProxyOnStart.IsEnabled = !locked;
+        InitialMemory.IsEnabled = OverrideSize.IsEnabled = Fullscreen.IsEnabled = !locked;
+        GameWidth.IsEnabled = GameHeight.IsEnabled = !locked && OverrideSize.IsOn;
+        SessionLock.IsOpen = locked;
+        LaunchLabel.Text = _context.StartingGame ? "取消启动" : _context.IsGameRunning ? "返回游戏" : "启动游戏";
+        LaunchButton.IsEnabled = _version != null && _context.Phase != GameRunPhase.Cancelling;
+        StageTimes.Text = _context.SessionSummary;
+        RefreshLaunchLog();
         LaunchProgress.IsActive = _context.StartingGame;
         LaunchProgress.Visibility = _context.StartingGame ? Visibility.Visible : Visibility.Collapsed;
         if (_context.StartingGame) { LaunchInfo.Severity = InfoBarSeverity.Informational; LaunchInfo.Message = _context.PhaseText; LaunchInfo.IsOpen = true; }
+        else if (_context.IsGameRunning)
+        {
+            LaunchInfo.Message = _context.PhaseText;
+            LaunchInfo.Severity = InfoBarSeverity.Success;
+        }
         else if (LaunchInfo.Severity != InfoBarSeverity.Error && _context.LastGameMessage.Length > 0)
         {
             LaunchInfo.Message = _context.LastGameMessage;
             LaunchInfo.Severity = InfoBarSeverity.Informational;
             LaunchInfo.IsOpen = true;
         }
-    }
-
-    private void AppendLog(string message)
-    {
-        AppEnvironment.Log(message);
-        LogBox.Text += (LogBox.Text.Length == 0 ? "" : Environment.NewLine) + message;
-        if (LogBox.Text.Length > 30000) LogBox.Text = LogBox.Text[^30000..];
-        LogBox.SelectionStart = LogBox.Text.Length;
     }
 
     private void OpenFolderClicked(object sender, RoutedEventArgs e)

@@ -15,6 +15,7 @@ public sealed partial class MainWindow : Window
     private readonly ManagerContext _context;
     private bool _initialized;
     private string _currentTag = "";
+    internal event Action? WindowActivityChanged;
     public bool IsWindowActive { get; private set; }
 
     public MainWindow()
@@ -24,7 +25,42 @@ public sealed partial class MainWindow : Window
         _context = new ManagerContext(DispatcherQueue);
         AppServices.Context = _context;
         _context.StateChanged += UpdateChrome;
-        Activated += (_, e) => IsWindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
+        Activated += (_, e) =>
+        {
+            IsWindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
+            WindowActivityChanged?.Invoke();
+        };
+        _context.ConfirmMemoryAsync = async maximum =>
+        {
+            LaunchPage.SampleMemory(out var used, out var total);
+            var available = (total - used) / (1024 * 1024);
+            if (total == 0 || available >= (ulong)maximum) return true;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot, Title = "可用内存偏低",
+                Content = $"当前可用物理内存约 {available} MB，游戏最大内存为 {maximum} MB。继续启动可能影响系统响应。",
+                PrimaryButtonText = "继续启动", SecondaryButtonText = "调整内存", CloseButtonText = "取消"
+            };
+            var choice = await dialog.ShowAsync();
+            if (choice == ContentDialogResult.Secondary) Navigate("launch");
+            return choice == ContentDialogResult.Primary;
+        };
+        AppWindow.Closing += OnManagerClosing;
+        _context.AskProxyFailureAsync = async () =>
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot, Title = "网络代理未就绪",
+                Content = "本次直连可能无法到达服务器。可重试连接，或不带目标进入游戏主菜单。",
+                PrimaryButtonText = "重试连接", SecondaryButtonText = "普通启动", CloseButtonText = "取消启动"
+            };
+            return await dialog.ShowAsync() switch
+            {
+                ContentDialogResult.Primary => ProxyFailureChoice.Retry,
+                ContentDialogResult.Secondary => ProxyFailureChoice.Normal,
+                _ => ProxyFailureChoice.Cancel
+            };
+        };
 
         Title = "神秘红薯管理器";
         PaneVersion.Text = AppInfo.Version;
@@ -38,6 +74,44 @@ public sealed partial class MainWindow : Window
                 HomePane();
         };
         RootGrid.Loaded += MainWindow_Loaded;
+    }
+
+    private bool _closePrompt;
+    private bool _exitConfirmed;
+
+    private async void OnManagerClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_exitConfirmed || !_context.SessionActive) return;
+        // 申请代理时不能直接退出，否则可能来不及回收本次申请的资源。
+        args.Cancel = true;
+        if (_closePrompt) return;
+        if (_context.StartingGame)
+        {
+            if (sender.Presenter is OverlappedPresenter busy) busy.Minimize();
+            return;
+        }
+        _closePrompt = true;
+        try
+        {
+            var network = _context.EmbeddedProxy is { HasExited: false } || _context.OwnsLaunchProxy;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot, Title = "游戏仍在运行",
+                Content = (network ? "完全退出可能中断游戏的代理连接。" : "") +
+                    "最小化可继续记录游戏状态并在结束后清理本次启动的资源。",
+                PrimaryButtonText = "最小化", SecondaryButtonText = "完全退出", CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary && sender.Presenter is OverlappedPresenter presenter)
+                presenter.Minimize();
+            if (result != ContentDialogResult.Secondary) return;
+            await _context.ReleaseAutoProxyAsync();
+            _exitConfirmed = true;
+            Close();
+        }
+        catch (Exception ex) { _context.AddLog("关闭管理器未完成：" + ex.Message); }
+        finally { _closePrompt = false; }
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -58,8 +132,7 @@ public sealed partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(_context.State.ClientPath))
         {
-            NavView.SelectedItem = null;
-            ContentFrame.Navigate(typeof(InstallPage));
+            ShowInstall();
             ShowInfo("没有找到 SweetPotatoClient，请先安装或选择已有客户端。", InfoBarSeverity.Warning);
         }
         else
@@ -488,13 +561,15 @@ public sealed partial class MainWindow : Window
 
     public void Navigate(string tag)
     {
-        if (string.Equals(tag, "launch", StringComparison.OrdinalIgnoreCase)) tag = "settings";
+        var section = tag.ToLowerInvariant();
+        if (section is "install" or "launch" or "java" or "config" or "session") tag = "settings";
         var item = NavView.MenuItems
             .OfType<NavigationViewItem>()
             .FirstOrDefault(i => string.Equals(i.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
         if (item == null) return;
         NavView.SelectedItem = item;
         NavigateTag(tag);
+        if (ContentFrame.Content is GameSettingsPage settings) settings.OpenSection(section);
     }
 
     private void NavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -538,7 +613,7 @@ public sealed partial class MainWindow : Window
             "history" => typeof(HistoryPage),
             "settings" => typeof(GameSettingsPage),
             "launch" => typeof(GameSettingsPage),
-            "install" => typeof(InstallPage),
+            "install" => typeof(GameSettingsPage),
             "tools" => typeof(ToolsPage),
             "about" => typeof(AboutPage),
             _ => typeof(OverviewPage),
@@ -575,15 +650,7 @@ public sealed partial class MainWindow : Window
         _updatePages.Clear();
     }
 
-    public void ShowInstall()
-    {
-        ResetUpdatePages();
-        NavView.SelectedItem = null;
-        NavView.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
-        NavView.IsPaneOpen = true;
-        _currentTag = "";
-        ContentFrame.Navigate(typeof(InstallPage));
-    }
+    public void ShowInstall() => Navigate("install");
 
     public void ShowInfo(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {

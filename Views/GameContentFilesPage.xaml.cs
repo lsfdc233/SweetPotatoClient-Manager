@@ -337,7 +337,7 @@ public sealed partial class GameContentFilesPage : Page
         var ok = await GameContentUi.OpenConfigEditorAsync(this);
         if (!ok)
             ShowNotice(InfoBarSeverity.Informational, "请手动切换",
-                "请在「游戏设置」上方切换到「配置文件」页，在左侧搜索并打开需要的配置文件。");
+                "请在「游戏设置」中选择「Minecraft 与 Mod 配置」，在左侧搜索并打开需要的配置文件。");
     }
 }
 

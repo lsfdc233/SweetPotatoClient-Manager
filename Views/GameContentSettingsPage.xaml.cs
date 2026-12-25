@@ -252,7 +252,7 @@ public sealed partial class GameContentSettingsPage : Page
 
     private void UpdateWritable()
     {
-        var running = _context.StartingGame || _context.IsGameRunning;
+        var running = _context.SessionActive;
         var editable = _workspace is { IsReadOnly: false };
         SaveButton.IsEnabled = editable && !running && !_busy;
         ReloadButton.IsEnabled = !_busy;
@@ -260,7 +260,6 @@ public sealed partial class GameContentSettingsPage : Page
         OpenFolderButton.IsEnabled = !_busy && _optionsPath.Length > 0 && Directory.Exists(Path.GetDirectoryName(_optionsPath));
         BusyRing.IsActive = _busy;
         BusyRing.Visibility = _busy ? Visibility.Visible : Visibility.Collapsed;
-        RunNotice.IsOpen = editable && running;
         foreach (var editor in _editors) editor.Control.IsEnabled = editable && !running && !_busy;
     }
 
@@ -280,8 +279,8 @@ public sealed partial class GameContentSettingsPage : Page
 
     private async void SaveClicked(object sender, RoutedEventArgs e)
     {
-        if (_busy || _workspace is not { IsReadOnly: false } workspace || _optionsPath.Length == 0) return;
-        if (_context.StartingGame || _context.IsGameRunning)
+        if (_busy || _context.State.Busy || _workspace is not { IsReadOnly: false } workspace || _optionsPath.Length == 0) return;
+        if (_context.SessionActive)
         {
             ShowNotice(InfoBarSeverity.Warning, "游戏运行中", "请先退出游戏，再保存 options.txt。");
             return;
@@ -307,6 +306,7 @@ public sealed partial class GameContentSettingsPage : Page
         }
 
         SetBusy(true);
+        _context.State.Busy = true;
         ConfigSaveResult result;
         try
         {
@@ -317,7 +317,7 @@ public sealed partial class GameContentSettingsPage : Page
         {
             result = new ConfigSaveResult { Message = "保存失败，原文件保持不变：" + ex.Message };
         }
-        SetBusy(false);
+        finally { _context.State.Busy = false; SetBusy(false); }
 
         if (result.NoChanges)
         {
@@ -355,6 +355,6 @@ public sealed partial class GameContentSettingsPage : Page
         var ok = await GameContentUi.OpenConfigEditorAsync(this, "options.txt");
         if (!ok)
             ShowNotice(InfoBarSeverity.Informational, "请手动切换",
-                "请在「游戏设置」上方切换到「配置文件」页，在左侧搜索 options.txt 或所需字段。");
+                "请在「游戏设置」上方切换到「Minecraft 与 Mod 配置」，在左侧搜索 options.txt 或所需字段。");
     }
 }

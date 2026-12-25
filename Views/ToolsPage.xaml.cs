@@ -77,6 +77,7 @@ public sealed partial class ToolsPage : Page
             ProxyLoginText.Text = "Headscale：" + config.ProxyLoginServer;
             var status = await _context.Tailscale.GetStatusAsync();
             ApplyProxyStatus(status);
+            if (_context.OwnsLaunchProxy) ProxyEnableButton.Content = "接管本次自动代理";
         }
         finally { _proxyChecking = false; }
     }
@@ -131,8 +132,14 @@ public sealed partial class ToolsPage : Page
         ProxyEnableButton.IsEnabled = false;
         ProxyDisableButton.IsEnabled = false;
         TailscaleLoginAttempt? attempt = null;
+        var tookOver = await _context.BeginManualProxyAsync();
         try
         {
+            if (tookOver)
+            {
+                SetProxyInfo(InfoBarSeverity.Success, "已接管自动连接，退出游戏时将保持连接。");
+                return;
+            }
             var config = ConfigStore.Current;
             SetProxyInfo(InfoBarSeverity.Informational, "正在检查本机 Tailscale 客户端…");
             var status = await _context.Tailscale.GetStatusAsync();
@@ -219,6 +226,7 @@ public sealed partial class ToolsPage : Page
         finally
         {
             attempt?.Dispose();
+            _context.EndManualProxy();
             _proxyBusy = false;
             await RefreshProxyAsync();
         }
@@ -261,12 +269,13 @@ public sealed partial class ToolsPage : Page
             {
                 SetProxyInfo(InfoBarSeverity.Informational, $"正在为内嵌隧道添加本地回环地址 {bindIp}（可能弹出 UAC）…");
                 var alias = await NetworkAliasService.EnsureAsync(bindIp, true);
+                if (alias.Created) _context.ManualProxyAlias = bindIp;
                 if (!alias.Applied)
                 {
                     SetProxyInfo(InfoBarSeverity.Error, "无法建立本机 " + bindIp + "：" + alias.Message);
                     return;
                 }
-                aliasAdded = true;
+                aliasAdded = alias.Created;
             }
             SetProxyInfo(InfoBarSeverity.Informational, "正在启动内嵌轻量 tsnet 用户态客户端…");
             attempt = _context.EmbeddedScale.Start(config.PlayerName, config.ProxyLoginServer,
@@ -331,7 +340,8 @@ public sealed partial class ToolsPage : Page
         finally
         {
             attempt?.Dispose();
-            if (aliasAdded && !keepAlias) await NetworkAliasService.EnsureAsync(bindIp, false);
+            if (aliasAdded && !keepAlias && (await NetworkAliasService.EnsureAsync(bindIp, false)).Applied)
+                _context.ManualProxyAlias = null;
         }
     }
 
@@ -339,18 +349,18 @@ public sealed partial class ToolsPage : Page
     {
         if (_proxyBusy) return;
         _proxyBusy = true;
+        await _context.BeginManualProxyAsync();
         try
         {
-            var config = ConfigStore.Current;
             var hadEmbedded = _context.EmbeddedProxy != null;
             _context.EmbeddedProxy?.Dispose();
             _context.EmbeddedProxy = null;
             ConfigStore.Update(c => c.ProxyEnabled = false);
             var aliasMessage = "";
-            var bindIp = string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp) ? config.ProxyDnsIp : config.ProxyEmbeddedBindIp;
-            if (NetworkAliasService.IsLoopbackAssigned(bindIp))
+            if (_context.ManualProxyAlias is { } ownedAlias && NetworkAliasService.IsLoopbackAssigned(ownedAlias))
             {
-                var alias = await NetworkAliasService.EnsureAsync(bindIp, false);
+                var alias = await NetworkAliasService.EnsureAsync(ownedAlias, false);
+                if (alias.Applied) _context.ManualProxyAlias = null;
                 if (!alias.Applied) aliasMessage = "；" + alias.Message;
             }
             SetProxyInfo(aliasMessage.Length == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
@@ -363,6 +373,7 @@ public sealed partial class ToolsPage : Page
         }
         finally
         {
+            _context.EndManualProxy();
             _proxyBusy = false;
             await RefreshProxyAsync();
         }

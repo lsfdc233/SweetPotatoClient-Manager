@@ -15,6 +15,15 @@ public sealed class AppConfig
     public bool DeveloperMode { get; set; }
     public string LaunchVersion { get; set; } = "";
     public int MemoryMb { get; set; } = 4096;
+    public int InitialMemoryMb { get; set; }
+    public bool OverrideGameSize { get; set; }
+    public int GameWidth { get; set; } = 1280;
+    public int GameHeight { get; set; } = 720;
+    public bool GameFullscreen { get; set; }
+
+    public Diagnostics.LaunchOptions LaunchOptions() =>
+        new(InitialMemoryMb, OverrideGameSize, GameWidth, GameHeight, GameFullscreen);
+
     public string ServerAddress { get; set; } = AppInfo.ServerAddress;
     public bool ServerTls { get; set; } = true;
     public string ServerCookie { get; set; } = "";
@@ -30,6 +39,7 @@ public sealed class AppConfig
     public string GamePlayerName { get; set; } = "";
     public string GameJavaPath { get; set; } = "";
     public bool ProxyOnGameLaunch { get; set; }
+    public string LastQuickServer { get; set; } = "";
     public bool MinimizeOnLaunch { get; set; }
 }
 
@@ -129,7 +139,44 @@ public static class ConfigStore
                 .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
                 .Build()
                 .Serialize(_config);
-            File.WriteAllText(ConfigFile, yaml, new UTF8Encoding(false));
+            var temp = ConfigFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, yaml, new UTF8Encoding(false));
+                File.Move(temp, ConfigFile, true);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+    }
+
+    public static void SetLaunchMemory(double value)
+    {
+        if (!double.IsFinite(value) || value < 512 || value > 65536 || value != Math.Truncate(value))
+            throw new ArgumentException("最大内存需为 512 至 65536 之间的整数。");
+        lock (Sync)
+        {
+            if (Current.LaunchOptions().Validate((int)value) is { } error) throw new ArgumentException(error);
+            int previous = Current.MemoryMb;
+            if (previous == (int)value) return;
+            try { Update(c => c.MemoryMb = (int)value); }
+            catch { Current.MemoryMb = previous; throw; }
+        }
+    }
+
+    public static void SetLaunchOptions(Diagnostics.LaunchOptions options)
+    {
+        lock (Sync)
+        {
+            if (options.Validate(Current.MemoryMb) is { } error) throw new ArgumentException(error);
+            var old = Current.LaunchOptions();
+            if (options == old) return;
+            void Apply(Diagnostics.LaunchOptions value)
+            {
+                (Current.InitialMemoryMb, Current.OverrideGameSize, Current.GameWidth, Current.GameHeight, Current.GameFullscreen) =
+                    (value.InitialMemoryMb, value.OverrideSize, value.Width, value.Height, value.Fullscreen);
+            }
+            try { Apply(options); Save(); }
+            catch { Apply(old); throw; }
         }
     }
 

@@ -4,170 +4,199 @@ namespace SweetPotatoManager.Services;
 
 public sealed partial class ManagerContext
 {
-    private EmbeddedScaleAttempt? _autoOwnedEmbedded;
+    // 手动操作与自动申请/回收串行。持锁期间允许用户取消启动，不允许旧申请覆盖新的手动连接。
+    private readonly SemaphoreSlim _proxyGate = new(1, 1);
+    private sealed record ProxyLease(int Session, EmbeddedScaleAttempt? Embedded, string? Alias,
+        string? Control, string? Address, bool PreviousEnabled);
+    private ProxyLease? _launchProxy;
+    internal bool OwnsLaunchProxy => _launchProxy != null;
+    internal string? ManualProxyAlias { get; set; }
 
-    /// <summary>
-    /// 随游戏启动网络代理。默认关闭；只复用已有连接或自动建立内嵌 tsnet 连接。
-    /// 自动建立的连接由本次启动会话拥有，退出/取消/失败时仅释放自己拥有的连接。
-    /// </summary>
-    private async Task AcquireLaunchProxyAsync(CancellationToken ct)
+    internal async Task<bool> BeginManualProxyAsync()
     {
-        var config = ConfigStore.Current;
-        if (!config.ProxyOnGameLaunch)
-        {
-            AppendSessionLog("网络代理：未启用随游戏启动");
-            return;
-        }
-        AppendSessionLog("网络代理：检查连接");
+        await _proxyGate.WaitAsync();
+        if (_launchProxy is not { } owned) return false;
+        _launchProxy = null;
+        if (owned.Embedded != null && ReferenceEquals(EmbeddedProxy, owned.Embedded))
+            ManualProxyAlias = owned.Alias;
+        AppendSessionLog("网络代理：已由玩家接管，退出游戏时保留");
+        return true;
+    }
+
+    internal void EndManualProxy() => _proxyGate.Release();
+
+    private async Task<bool> AcquireLaunchProxyAsync(CancellationToken ct)
+    {
+        await _proxyGate.WaitAsync(ct);
         try
         {
-            if (EmbeddedProxy is { HasExited: false })
-            {
-                AppendSessionLog("网络代理：复用已有内嵌客户端连接");
-                return;
-            }
-            var status = await Tailscale.GetStatusAsync(ct);
-            if (status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer) &&
-                await ProxyConnectivity.WaitTcpAsync(AppInfo.ProxyCheckTarget, TimeSpan.FromSeconds(4), ct))
-            {
-                AppendSessionLog("网络代理：复用已有系统 Tailscale 连接");
-                return;
-            }
-            if (status.Installed && status.ServiceAvailable && !config.ProxyPreferEmbedded)
-            {
-                AppendSessionLog("网络代理：正在通过系统 Tailscale 登录 Headscale…");
-                TailscaleLoginAttempt? login = null;
-                try
-                {
-                    login = Tailscale.StartLogin(config.ProxyLoginServer);
-                    var authId = await login.WaitForAuthIdAsync(TimeSpan.FromSeconds(40), ct);
-                    if (!string.IsNullOrWhiteSpace(authId))
-                    {
-                        var registered = await RegisterProxyAsync(authId);
-                        if (!registered.Ok)
-                        {
-                            AppendSessionLog("网络代理：系统 Tailscale 注册失败：" + (string.IsNullOrWhiteSpace(registered.Message) ? registered.Reason : registered.Message) + "；普通启动继续。");
-                            return;
-                        }
-                    }
-                    for (int i = 0; i < 45 && !ct.IsCancellationRequested; i++)
-                    {
-                        status = await Tailscale.GetStatusAsync(ct);
-                        if (status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer)) break;
-                        await Task.Delay(1000, ct);
-                    }
-                    if (!status.Connected || !TailscaleService.IsSameLoginServer(status.ControlUrl, config.ProxyLoginServer))
-                    {
-                        AppendSessionLog("网络代理：系统 Tailscale 尚未完成连接；普通启动继续。");
-                        return;
-                    }
-                    if (!await ProxyConnectivity.WaitTcpAsync(AppInfo.ProxyCheckTarget, TimeSpan.FromSeconds(20), ct))
-                    {
-                        AppendSessionLog("网络代理：系统 Tailscale 已连接，但目标不可达；普通启动继续。");
-                        return;
-                    }
-                    ConfigStore.Update(c => c.ProxyEnabled = true);
-                    AppendSessionLog("网络代理：已自动建立系统 Tailscale 连接 " + status.FirstAddress);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { AppendSessionLog("网络代理自动启动失败：" + ex.Message + "；普通启动继续。"); }
-                finally { login?.Dispose(); }
-                return;
-            }
-            if (!EmbeddedScaleService.Available)
-            {
-                AppendSessionLog("网络代理：缺少内嵌客户端，普通启动继续。");
-                return;
-            }
-            var bindIp = string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp) ? config.ProxyDnsIp : config.ProxyEmbeddedBindIp;
-            if (!IPAddress.TryParse(bindIp, out var bindAddress))
-            {
-                AppendSessionLog("网络代理：监听地址无效，普通启动继续。");
-                return;
-            }
-            var aliasAdded = false;
-            if (!IPAddress.IsLoopback(bindAddress))
-            {
-                var alias = await NetworkAliasService.EnsureAsync(bindIp, true);
-                if (!alias.Applied)
-                {
-                    AppendSessionLog("网络代理自动启动失败：" + alias.Message + "；普通启动继续。");
-                    return;
-                }
-                aliasAdded = true;
-            }
-            EmbeddedScaleAttempt? attempt = null;
-            try
-            {
-                attempt = EmbeddedScale.Start(config.PlayerName, config.ProxyLoginServer,
-                    config.ProxyEmbeddedRelays, config.ProxyDnsIp, bindIp);
-                var (authId, readyIp) = await attempt.WaitForStartAsync(TimeSpan.FromSeconds(45), ct);
-                if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-                if (authId == null && readyIp == null)
-                {
-                    AppendSessionLog("网络代理：内嵌客户端未返回登录请求；普通启动继续。");
-                    attempt.Dispose();
-                    if (aliasAdded) await NetworkAliasService.EnsureAsync(bindIp, false);
-                    return;
-                }
-                if (authId != null)
-                {
-                    var result = await RegisterProxyAsync(authId);
-                    if (!result.Ok)
-                    {
-                        AppendSessionLog("网络代理：Headscale 注册失败（" + (string.IsNullOrWhiteSpace(result.Message) ? result.Reason : result.Message) + "）；普通启动继续。");
-                        attempt.Dispose();
-                        if (aliasAdded) await NetworkAliasService.EnsureAsync(bindIp, false);
-                        return;
-                    }
-                    readyIp = await attempt.WaitForReadyAsync(TimeSpan.FromSeconds(90), ct);
-                }
-                if (string.IsNullOrWhiteSpace(readyIp) || !await attempt.WaitForRelaysAsync(TimeSpan.FromSeconds(12), ct) ||
-                    !await attempt.WaitForProbeAsync(TimeSpan.FromSeconds(25), ct))
-                {
-                    AppendSessionLog("网络代理：内嵌客户端未通过连接/端口/目标探测；普通启动继续。");
-                    attempt.Dispose();
-                    if (aliasAdded) await NetworkAliasService.EnsureAsync(bindIp, false);
-                    return;
-                }
-                EmbeddedProxy?.Dispose();
-                EmbeddedProxy = attempt;
-                _autoOwnedEmbedded = attempt;
-                ConfigStore.Update(c => c.ProxyEnabled = true);
-                attempt = null;
-                AppendSessionLog("网络代理：已自动连接内嵌客户端 " + readyIp + "，退出时将自动释放");
-            }
-            finally
-            {
-                attempt?.Dispose();
-            }
+            return await AcquireProxyCoreAsync(ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            AppendSessionLog("网络代理自动启动失败：" + ex.Message + "；普通启动继续。");
+            AppendSessionLog("网络代理自动启动失败：" + ex.Message);
+            return false;
+        }
+        finally { _proxyGate.Release(); }
+    }
+
+    private async Task<bool> AcquireProxyCoreAsync(CancellationToken ct)
+    {
+        var session = _sessionId;
+        var previous = EmbeddedProxy;
+        var config = ConfigStore.Current;
+        if (!config.ProxyOnGameLaunch) return true;
+        var wasEnabled = config.ProxyEnabled;
+        var control = config.ProxyLoginServer;
+        if (previous is { HasExited: false })
+        {
+            AppendSessionLog("网络代理：复用已有内嵌客户端连接");
+            return true;
+        }
+        var status = await Tailscale.GetStatusAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        if (status.Connected)
+        {
+            if (TailscaleService.IsSameLoginServer(status.ControlUrl, control) &&
+                await ProxyConnectivity.WaitTcpAsync(AppInfo.ProxyCheckTarget, TimeSpan.FromSeconds(4), ct))
+            {
+                AppendSessionLog("网络代理：复用已有系统连接");
+                return true;
+            }
+            if (!config.ProxyPreferEmbedded)
+            {
+                AppendSessionLog("已有系统连接不可用于目标服务器，未自动切换或断开。");
+                return false;
+            }
+        }
+        if (status.Installed && status.ServiceAvailable && !config.ProxyPreferEmbedded)
+        {
+            if (status.BackendState is not ("Stopped" or "NeedsLogin") || !string.IsNullOrEmpty(status.AuthUrl))
+            {
+                AppendSessionLog("系统客户端已有连接任务或状态不明，本次未接管。");
+                return false;
+            }
+            AppendSessionLog("网络代理：正在通过系统 Tailscale 登录 Headscale…");
+            var ready = false;
+            var login = Tailscale.StartLogin(control);
+            try
+            {
+                var authId = await login.WaitForAuthIdAsync(TimeSpan.FromSeconds(40), ct);
+                ct.ThrowIfCancellationRequested();
+                if (!string.IsNullOrWhiteSpace(authId))
+                {
+                    var result = await RegisterProxyAsync(authId);
+                    if (!result.Ok) throw new IOException("系统 Tailscale 注册失败：" + result.Reason);
+                }
+                for (int i = 0; i < 45; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    status = await Tailscale.GetStatusAsync(ct);
+                    if (status.Connected && TailscaleService.IsSameLoginServer(status.ControlUrl, control)) break;
+                    await Task.Delay(1000, ct);
+                }
+                if (!status.Connected || !TailscaleService.IsSameLoginServer(status.ControlUrl, control) ||
+                    !await ProxyConnectivity.WaitTcpAsync(AppInfo.ProxyCheckTarget, TimeSpan.FromSeconds(20), ct))
+                    throw new IOException("系统连接未就绪或目标不可达。");
+                ct.ThrowIfCancellationRequested();
+                if (session != _sessionId || !ReferenceEquals(previous, EmbeddedProxy)) return false;
+                ConfigStore.Update(c => c.ProxyEnabled = true);
+                _launchProxy = new(session, null, null, control, status.FirstAddress, wasEnabled);
+                ready = true;
+                AppendSessionLog("网络代理：已自动建立系统连接，退出时将释放");
+                return true;
+            }
+            finally
+            {
+                var completedLogin = login.Succeeded;
+                login.Dispose();
+                if (!ready && session == _sessionId && ReferenceEquals(previous, EmbeddedProxy))
+                {
+                    if (!status.Connected && completedLogin)
+                        status = await Tailscale.GetStatusAsync(CancellationToken.None);
+                    if (status.Connected) await DisconnectOwnedSystemAsync(control, status.FirstAddress);
+                    else AppendSessionLog("已停止系统登录请求，未确认连接归属，保留系统客户端状态。");
+                }
+            }
+        }
+        if (!EmbeddedScaleService.Available) throw new IOException("缺少内嵌客户端。");
+        var bindIp = string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp) ? config.ProxyDnsIp : config.ProxyEmbeddedBindIp;
+        if (!IPAddress.TryParse(bindIp, out var bindAddress)) throw new IOException("监听地址无效。");
+        string? addedAlias = null;
+        EmbeddedScaleAttempt? attempt = null;
+        try
+        {
+            if (!IPAddress.IsLoopback(bindAddress))
+            {
+                var alias = await NetworkAliasService.EnsureAsync(bindIp, true);
+                if (!alias.Applied) throw new IOException(alias.Message);
+                if (alias.Created) addedAlias = bindIp;
+            }
+            ct.ThrowIfCancellationRequested();
+            attempt = EmbeddedScale.Start(config.PlayerName, control, config.ProxyEmbeddedRelays, config.ProxyDnsIp, bindIp);
+            var (authId, readyIp) = await attempt.WaitForStartAsync(TimeSpan.FromSeconds(45), ct);
+            ct.ThrowIfCancellationRequested();
+            if (authId != null)
+            {
+                var result = await RegisterProxyAsync(authId);
+                if (!result.Ok) throw new IOException("Headscale 注册失败：" + result.Reason);
+                readyIp = await attempt.WaitForReadyAsync(TimeSpan.FromSeconds(90), ct);
+            }
+            if (string.IsNullOrWhiteSpace(readyIp) || !await attempt.WaitForRelaysAsync(TimeSpan.FromSeconds(12), ct) ||
+                !await attempt.WaitForProbeAsync(TimeSpan.FromSeconds(25), ct))
+                throw new IOException("内嵌客户端未通过连接或目标探测。");
+            ct.ThrowIfCancellationRequested();
+            if (session != _sessionId || !ReferenceEquals(previous, EmbeddedProxy)) return false;
+            ConfigStore.Update(c => c.ProxyEnabled = true);
+            _launchProxy = new(session, attempt, addedAlias, null, null, wasEnabled);
+            EmbeddedProxy = attempt;
+            attempt = null;
+            addedAlias = null;
+            AppendSessionLog("网络代理：已自动连接内嵌客户端，退出时将释放");
+            return true;
+        }
+        finally
+        {
+            attempt?.Dispose();
+            if (addedAlias != null && ReferenceEquals(previous, EmbeddedProxy)) await RemoveAliasAsync(addedAlias);
         }
     }
 
-    private async Task ReleaseAutoProxyAsync()
+    private async Task RemoveAliasAsync(string address)
     {
-        var owned = _autoOwnedEmbedded;
-        if (owned == null) return;
-        _autoOwnedEmbedded = null;
-        if (ReferenceEquals(EmbeddedProxy, owned))
+        var result = await NetworkAliasService.EnsureAsync(address, false);
+        if (!result.Applied) AppendSessionLog("回环地址清理失败：" + result.Message);
+    }
+
+    private async Task DisconnectOwnedSystemAsync(string control, string address)
+    {
+        var current = await Tailscale.GetStatusAsync(CancellationToken.None);
+        if (current.Connected && TailscaleService.IsSameLoginServer(current.ControlUrl, control) &&
+            address.Length > 0 && address == current.FirstAddress)
+            await Tailscale.DisconnectAsync();
+    }
+
+    internal async Task ReleaseAutoProxyAsync()
+    {
+        var session = _sessionId;
+        await _proxyGate.WaitAsync();
+        try
         {
-            EmbeddedProxy = null;
-            owned.Dispose();
-            ConfigStore.Update(c => c.ProxyEnabled = false);
-            var config = ConfigStore.Current;
-            var bindIp = string.IsNullOrWhiteSpace(config.ProxyEmbeddedBindIp) ? config.ProxyDnsIp : config.ProxyEmbeddedBindIp;
-            if (NetworkAliasService.IsLoopbackAssigned(bindIp))
-                await NetworkAliasService.EnsureAsync(bindIp, false);
-            AppendSessionLog("网络代理：已释放随本次游戏启动自动建立的连接");
+            if (_launchProxy is not { } owned || owned.Session != session) return;
+            _launchProxy = null;
+            if (owned.Embedded != null)
+            {
+                if (!ReferenceEquals(EmbeddedProxy, owned.Embedded)) return;
+                EmbeddedProxy = null;
+                owned.Embedded.Dispose();
+                if (owned.Alias != null) await RemoveAliasAsync(owned.Alias);
+            }
+            else if (owned.Control != null && owned.Address != null) await DisconnectOwnedSystemAsync(owned.Control, owned.Address);
+            ConfigStore.Update(c => c.ProxyEnabled = owned.PreviousEnabled);
+            AppendSessionLog("网络代理：已释放本次自动连接");
         }
-        else
-        {
-            AppendSessionLog("网络代理：连接已由玩家手动接管，退出后保留");
-        }
+        catch (Exception ex) { AppendSessionLog("自动代理清理失败：" + ex.Message); }
+        finally { _proxyGate.Release(); }
     }
 }

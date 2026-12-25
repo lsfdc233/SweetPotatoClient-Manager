@@ -8,7 +8,7 @@ using System.Text.Json;
 using SweetPotatoManager.Services.Diagnostics;
 using SweetPotatoManager.Services.Updates;
 
-internal static class DiagnosticsTests
+internal static partial class DiagnosticsTests
 {
     private sealed class Instance
     {
@@ -20,6 +20,7 @@ internal static class DiagnosticsTests
     public static void Run(string root, Action<bool, string> check)
     {
         Directory.CreateDirectory(root);
+        CheckLaunchRegressions(Path.Combine(root, "launch with spaces"), check);
         var instance = CreateInstance(Path.Combine(root, "instance"));
         var env = instance.Env;
 

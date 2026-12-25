@@ -135,6 +135,14 @@ public sealed class TailscaleService
         return new TailscaleLoginAttempt(cli, loginServer.Trim().TrimEnd('/'));
     }
 
+    // 只停止当前会话连接，不注销设备、删除身份或更改登录服务器。
+    internal async Task DisconnectAsync()
+    {
+        var cli = FindExecutable() ?? throw new FileNotFoundException("找不到 Tailscale 客户端");
+        var result = await RunAsync(cli, ["down"], 15, CancellationToken.None);
+        if (result.ExitCode != 0) throw new IOException("系统 Tailscale 未能断开，请在工具页检查连接。");
+    }
+
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
         string executable, IEnumerable<string> arguments, int timeoutSeconds, CancellationToken cancellationToken)
     {
@@ -200,6 +208,8 @@ public sealed class TailscaleLoginAttempt : IDisposable
             if (!_authId.Task.IsCompleted) _authId.TrySetResult(null);
         }, TaskScheduler.Default);
     }
+
+    internal bool Succeeded => _process.HasExited && _process.ExitCode == 0;
 
     public bool HasExited
     {

@@ -13,7 +13,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="启动设置" Style="{StaticResource ListPageTitle}" Visibility="Collapsed"/>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                    <Button Click="InstallClicked" Style="{ThemeResource SubtleButtonStyle}">
+                    <Button x:Name="InstallAction" Click="InstallClicked" Style="{ThemeResource SubtleButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE896;" FontSize="15"/>
                             <TextBlock Text="安装与修复"/>
@@ -66,7 +66,7 @@
                                         Click="LaunchClicked">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon Glyph="&#xE768;" FontSize="16"/>
-                                        <TextBlock Text="启动游戏"/>
+                                        <TextBlock x:Name="LaunchLabel" Text="启动游戏"/>
                                     </StackPanel>
                                 </Button>
                                 <ProgressRing x:Name="LaunchProgress" Width="22" Height="22"
@@ -90,6 +90,49 @@
 
             <InfoBar x:Name="LaunchInfo" IsClosable="True" IsOpen="False" Severity="Informational"/>
 
+            <InfoBar x:Name="SessionLock" IsClosable="False" Title="游戏正在启动或运行" Message="身份、运行环境及客户端目录暂时只读。"/>
+            <Border CornerRadius="14" Padding="18,14" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="12">
+                    <ContentControl x:Name="RuntimeOptions" HorizontalContentAlignment="Stretch">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="190"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <NumberBox x:Name="MemoryInput" Header="最大内存 (MB)" Minimum="512" Maximum="65536"
+                                   SmallChange="512" SpinButtonPlacementMode="Compact" ValueChanged="MemoryChanged"/>
+                        <TextBox x:Name="JavaInput" Grid.Column="1" Header="Java 可执行文件" PlaceholderText="自动选择兼容的 Java"
+                                 IsReadOnly="True" IsSpellCheckEnabled="False"/>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Bottom" Orientation="Horizontal" Spacing="6">
+                            <Button Content="选择 Java" Click="PickJavaClicked"/>
+                            <Button Content="恢复自动" Click="AutoJavaClicked"/>
+                        </StackPanel>
+                    </Grid>
+                    </ContentControl>
+                    <Expander Header="初始内存与游戏窗口" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="20">
+                                <NumberBox x:Name="InitialMemory" Width="200" Header="初始内存 (MB，0 为自动)"
+                                           Minimum="0" SmallChange="512" ValueChanged="AdvancedChanged"/>
+                                <ToggleSwitch x:Name="Fullscreen" Header="启动时请求全屏" Toggled="AdvancedToggled"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="20">
+                                <ToggleSwitch x:Name="OverrideSize" Header="指定窗口尺寸" Toggled="AdvancedToggled"/>
+                                <NumberBox x:Name="GameWidth" Header="宽度 (px)" Width="120" Minimum="1" ValueChanged="AdvancedChanged"/>
+                                <NumberBox x:Name="GameHeight" Header="高度 (px)" Width="120" Minimum="1" ValueChanged="AdvancedChanged"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander>
+                    <TextBlock x:Name="JavaHint" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="28">
+                        <ToggleSwitch x:Name="ProxyOnStart" Header="随游戏启动网络代理" Toggled="RuntimeToggled"/>
+                        <ToggleSwitch x:Name="MinimizeOnStart" Header="窗口出现后最小化管理器" Toggled="RuntimeToggled"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -98,7 +141,9 @@
                 <Border Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel x:Name="IdentityHost" Spacing="10"/>
+                    <ContentControl x:Name="IdentityOptions" HorizontalContentAlignment="Stretch">
+                        <StackPanel x:Name="IdentityHost" Spacing="10"/>
+                    </ContentControl>
                 </Border>
                 <Border Grid.Column="1" Padding="20" CornerRadius="14"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -113,7 +158,20 @@
                 <StackPanel Spacing="8">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE9D9;" FontSize="16"/>
-                        <TextBlock Text="启动日志" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock Text="本次运行" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button Content="复制脱敏摘要" Click="CopySessionClicked"/>
+                        <Button Content="打开日志目录" Click="OpenLogsClicked"/>
+                        <Button Content="历史与恢复" Click="SessionHistoryClicked"/>
+                    </StackPanel>
+                    <TextBlock x:Name="StageTimes" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBox x:Name="LogSearch" Width="235" PlaceholderText="搜索最近 512 行" TextChanged="LogFilterChanged"/>
+                        <ComboBox x:Name="LogLevel" SelectedIndex="0" SelectionChanged="LogLevelChanged">
+                            <ComboBoxItem Content="全部日志"/>
+                            <ComboBoxItem Content="警告与错误"/>
+                            <ComboBoxItem Content="仅错误"/>
+                        </ComboBox>
+                        <CheckBox x:Name="LogPaused" Content="暂停滚动" Click="PauseLogClicked"/>
                     </StackPanel>
                     <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
                              TextWrapping="Wrap" FontFamily="Cascadia Mono" FontSize="12"

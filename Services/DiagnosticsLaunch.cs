@@ -32,9 +32,14 @@ public static class LaunchPlanning
     /// </summary>
     public static LaunchPlan Build(LaunchEnvironment env, LaunchAccount account, int memoryMb,
         string? configuredJavaPath, string? server, string launcherVersion, CancellationToken ct = default,
-        bool verifyAssetHashes = false, LaunchAuthlibAssets? authlib = null)
+        bool verifyAssetHashes = false, LaunchAuthlibAssets? authlib = null, string? world = null,
+        LaunchOptions? options = null)
     {
         var issues = new IssueCollector();
+        var features = new HashSet<string>(StringComparer.Ordinal);
+        if (options?.OverrideSize == true) features.Add("has_custom_resolution");
+        if (world != null) features.Add("is_quick_play_singleplayer");
+        if (server != null) features.Add("is_quick_play_multiplayer");
         var diagnostics = new LaunchDiagnostics { At = DateTimeOffset.Now };
         var identity = account ?? LaunchAccount.Offline("");
         var playerName = (identity.Name ?? "").Trim();
@@ -124,6 +129,9 @@ public static class LaunchPlanning
             if (requiredMajor is > 0 && java.MajorVersion < requiredMajor.Value)
                 issues.Add(LaunchIssueKinds.JavaVersionIncompatible,
                     $"Java {java.MajorVersion} 低于版本 JSON 要求的 Java {requiredMajor}：{Show(root, java.Path)}", java.Path);
+            else if (requiredMajor is > 0 && java.MajorVersion > requiredMajor.Value)
+                issues.Add(LaunchIssueKinds.JavaVersionHigher,
+                    $"当前 Java {java.MajorVersion} 高于整合包声明的 Java {requiredMajor}，可继续启动。如遇兼容问题请切换至声明版本。", java.Path, blocking: false);
             if (!JavaDiagnostics.ArchitectureCompatible(java.Architecture, java.Is64Bit))
                 issues.Add(LaunchIssueKinds.JavaArchitectureMismatch,
                     $"Java 架构 {java.Architecture} 与当前系统 {JavaDiagnostics.HostArchitecture} 不匹配：{Show(root, java.Path)}", java.Path);
@@ -156,7 +164,7 @@ public static class LaunchPlanning
             {
                 ct.ThrowIfCancellationRequested();
                 if (node is not JsonObject library) continue;
-                if (!RulesAllow(library["rules"] as JsonArray)) continue;
+                if (!RulesAllow(library["rules"] as JsonArray, features)) continue;
                 var name = Text(library["name"]) ?? "";
                 if (library["natives"] is JsonObject nativeMap)
                 {
@@ -345,15 +353,15 @@ public static class LaunchPlanning
             ["classpath"] = string.Join(";", classpath),
             ["classpath_separator"] = ";",
             ["library_directory"] = librariesDir,
-            ["resolution_width"] = "1280",
-            ["resolution_height"] = "720",
+            ["resolution_width"] = (options?.OverrideSize == true ? options.Width : 1280).ToString(CultureInfo.InvariantCulture),
+            ["resolution_height"] = (options?.OverrideSize == true ? options.Height : 720).ToString(CultureInfo.InvariantCulture),
             ["quickPlayPath"] = "",
             ["quickPlaySingleplayer"] = "",
             ["quickPlayMultiplayer"] = "",
             ["quickPlayRealms"] = "",
         };
         var unresolved = new List<string>();
-        var templates = ReadArgumentArray(json["arguments"]?["jvm"] as JsonArray);
+        var templates = ReadArgumentArray(json["arguments"]?["jvm"] as JsonArray, features);
         if (templates.Count == 0)
         {
             templates.Add("-Djava.library.path=${natives_directory}");
@@ -362,17 +370,44 @@ public static class LaunchPlanning
         }
         var args = ReplaceArgs(templates, placeholders, unresolved);
         if (authlibArgs.Count > 0) args.InsertRange(0, authlibArgs);
-        if (!args.Any(a => a.StartsWith("-Xmx", StringComparison.OrdinalIgnoreCase)))
-        {
-            args.Add("-Xmx" + Math.Max(512, memoryMb) + "m");
-            args.Add("-Xms" + Math.Max(512, memoryMb / 4) + "m");
-        }
+        // 只规范化堆参数，保留允许多次出现的 --add-opens 等模块选项。
+        args.RemoveAll(a => a.StartsWith("-Xmx", StringComparison.OrdinalIgnoreCase) ||
+                            a.StartsWith("-Xms", StringComparison.OrdinalIgnoreCase));
+        memoryMb = Math.Clamp(memoryMb, 512, 65536);
+        if (options?.Validate(memoryMb) is { } optionError)
+            issues.Add(LaunchIssueKinds.ArgumentUnresolved, optionError, null);
+        var initialMemory = options is { InitialMemoryMb: > 0 } ? options.InitialMemoryMb : Math.Max(512, memoryMb / 4);
+        args.Add($"-Xmx{memoryMb}m");
+        args.Add($"-Xms{initialMemory}m");
         var jvmEnd = args.Count;
         args.Add(mainClass);
-        var gameTemplates = ReadArgumentArray(json["arguments"]?["game"] as JsonArray);
+        var gameTemplates = ReadArgumentArray(json["arguments"]?["game"] as JsonArray, features);
         if (gameTemplates.Count == 0 && Text(json["minecraftArguments"]) is { } legacyArguments)
             gameTemplates = legacyArguments.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        // 快速目标只由本次请求提供，不能继承模板中的目标或留下孤立的值。
+        for (var i = gameTemplates.Count - 1; i >= 0; i--)
+        {
+            var option = gameTemplates[i];
+            var key = option.Split('=', 2)[0];
+            var replace = key switch
+            {
+                "--quickPlayMultiplayer" or "--quickPlaySingleplayer" or "--quickPlayRealms" => true,
+                "--width" or "--height" => options?.OverrideSize == true,
+                "--fullscreen" => options?.Fullscreen == true,
+                _ => false
+            };
+            if (!replace) continue;
+            if (key != "--fullscreen" && !option.Contains('=') && i + 1 < gameTemplates.Count && !gameTemplates[i+1].StartsWith("--"))
+                gameTemplates.RemoveAt(i + 1);
+            gameTemplates.RemoveAt(i);
+        }
         args.AddRange(ReplaceArgs(gameTemplates, placeholders, unresolved));
+        for (var i = jvmEnd + 1; i < args.Count; i++)
+        {
+            if (args[i] is not ("--gameDir" or "--assetsDir" or "--assetIndex" or "--username" or "--version" or "--uuid" or "--accessToken" or "--userType")) continue;
+            if (i + 1 == args.Count || string.IsNullOrWhiteSpace(args[i+1]) || args[i+1].StartsWith("--"))
+                issues.Add(LaunchIssueKinds.ArgumentUnresolved, $"启动参数 {args[i]} 缺少必需值。", null);
+        }
         if (!args.Contains("--gameDir")) { args.Add("--gameDir"); args.Add(gameDir); }
         if (!args.Contains("--username")) { args.Add("--username"); args.Add(playerName); }
         if (!args.Contains("--uuid")) { args.Add("--uuid"); args.Add(uuid); }
@@ -386,7 +421,21 @@ public static class LaunchPlanning
         if (!args.Contains("--versionType")) { args.Add("--versionType"); args.Add(Text(json["type"]) ?? "release"); }
         if (!args.Contains("--assetsDir")) { args.Add("--assetsDir"); args.Add(assetsDir); }
         if (!args.Contains("--assetIndex")) { args.Add("--assetIndex"); args.Add(assetsIndex); }
-        if (server != null)
+        if (options is { OverrideSize: true })
+        {
+            args.AddRange(["--width", options.Width.ToString(CultureInfo.InvariantCulture),
+                "--height", options.Height.ToString(CultureInfo.InvariantCulture)]);
+        }
+        if (options?.Fullscreen == true) args.Add("--fullscreen");
+        if (world != null)
+        {
+            if (server != null || string.IsNullOrWhiteSpace(world) || world is "." or ".." ||
+                world.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                !File.Exists(Path.Combine(gameDir, "saves", world, "level.dat")))
+                issues.Add(LaunchIssueKinds.ArgumentUnresolved, "请选择本实例中有效的存档，且不能同时指定服务器。", null);
+            else { args.Add("--quickPlaySingleplayer"); args.Add(world); }
+        }
+        else if (server != null)
         {
             args.Add("--quickPlayMultiplayer");
             args.Add(server);
@@ -394,8 +443,7 @@ public static class LaunchPlanning
         if (unresolved.Count > 0)
         {
             issues.Add(LaunchIssueKinds.ArgumentUnresolved,
-                "启动参数中有未解析的占位符，相关参数已忽略：" + string.Join("、", unresolved.Distinct()),
-                null, blocking: false);
+                "启动参数中有未解析的占位符，请检查版本 JSON：" + string.Join("、", unresolved.Distinct()), null);
         }
 
         // 校验实际参数中的 classpath / module path（而不是只相信 JSON 里的列表）。
@@ -902,7 +950,7 @@ public static class LaunchPlanning
         return $"{group}/{artifact}/{version}/{artifact}-{version}{classifier}.jar";
     }
 
-    private static List<string> ReadArgumentArray(JsonArray? array)
+    private static List<string> ReadArgumentArray(JsonArray? array, HashSet<string> features)
     {
         var result = new List<string>();
         if (array == null) return result;
@@ -914,13 +962,13 @@ public static class LaunchPlanning
             }
             else if (node is JsonArray nested)
             {
-                result.AddRange(ReadArgumentArray(nested));
+                result.AddRange(ReadArgumentArray(nested, features));
             }
-            else if (node is JsonObject obj && RulesAllow(obj["rules"] as JsonArray))
+            else if (node is JsonObject obj && RulesAllow(obj["rules"] as JsonArray, features))
             {
                 var valueNode = obj["value"];
                 if (valueNode is JsonValue v && v.TryGetValue<string>(out var s)) result.Add(s);
-                else if (valueNode is JsonArray values) result.AddRange(ReadArgumentArray(values));
+                else if (valueNode is JsonArray values) result.AddRange(ReadArgumentArray(values, features));
             }
         }
         return result;
@@ -937,7 +985,11 @@ public static class LaunchPlanning
             if (text.Contains("${", StringComparison.Ordinal))
             {
                 foreach (Match match in Placeholder.Matches(text))
-                    if (!unresolved.Contains(match.Value)) unresolved.Add(match.Value);
+                {
+                    var option = result.LastOrDefault();
+                    var name = option is { Length: < 64 } && option.StartsWith("--") && !option.Contains('=') ? option + " " : "";
+                    unresolved.Add(name + match.Value);
+                }
                 continue;
             }
             result.Add(text);
@@ -945,7 +997,7 @@ public static class LaunchPlanning
         return result;
     }
 
-    private static bool RulesAllow(JsonArray? rules)
+    private static bool RulesAllow(JsonArray? rules, HashSet<string> features)
     {
         if (rules == null) return true;
         var allowed = false;
@@ -953,13 +1005,13 @@ public static class LaunchPlanning
         {
             if (node is not JsonObject rule) continue;
             var action = Text(rule["action"]) ?? "allow";
-            if (!RuleMatches(rule)) continue;
+            if (!RuleMatches(rule, features)) continue;
             allowed = string.Equals(action, "allow", StringComparison.OrdinalIgnoreCase);
         }
         return allowed;
     }
 
-    private static bool RuleMatches(JsonObject rule)
+    private static bool RuleMatches(JsonObject rule, HashSet<string> enabled)
     {
         if (rule["os"] is JsonObject os)
         {
@@ -971,13 +1023,9 @@ public static class LaunchPlanning
         }
         if (rule["features"] is JsonObject features)
         {
-            // 当前不启用 demo、自定义分辨率、quick play 等游戏 feature；只有声明为 false 的 feature 才匹配。
-            foreach (var (_, value) in features)
-            {
-                var expected = false;
-                if (value is JsonValue v && v.TryGetValue<bool>(out var flag)) expected = flag;
-                if (expected) return false;
-            }
+            foreach (var (name, value) in features)
+                if (value is not JsonValue v || !v.TryGetValue<bool>(out var expected) ||
+                    enabled.Contains(name) != expected) return false;
         }
         return true;
     }

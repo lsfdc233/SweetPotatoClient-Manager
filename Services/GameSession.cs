@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using Microsoft.UI.Windowing;
 using SweetPotatoManager.Services.Diagnostics;
 using SweetPotatoManager.Services.Updates;
@@ -10,42 +9,39 @@ namespace SweetPotatoManager.Services;
 
 public enum GameRunPhase { Idle, Preparing, Launching, Running, Cancelling }
 
+internal enum ProxyFailureChoice { Retry, Normal, Cancel }
+
 public enum GameExitOutcome { None, Normal, Cancelled, LaunchFailed, Crashed }
 
 public sealed partial class ManagerContext
 {
     internal event Action? GameChanged;
-    internal event Action? GameLogChanged;
+    internal Func<Task<ProxyFailureChoice>>? AskProxyFailureAsync { get; set; }
+    internal Func<int, Task<bool>>? ConfirmMemoryAsync { get; set; }
     private readonly object _logSync = new();
-    private readonly List<string> _sessionLogs = [];
+    private readonly Queue<string> _sessionLogs = new(512);
+    private readonly List<string> _stageTimes = [];
+    public string SessionSummary => string.Join(Environment.NewLine, _stageTimes.Append(PhaseText));
     private CancellationTokenSource? _launchCts;
     private int _sessionId;
-    private IntPtr _gameWindow;
-    private static readonly Regex SecretPattern = new(
-        @"(?i)(cookie|password|passwd|authorization|token|auth[_-]?key|auth[_-]?id|hskey-[a-z]+-[A-Za-z0-9_-]+)(\s*[:=]\s*|\s+)([^\s,;]+)",
-        RegexOptions.Compiled);
+    private int _sessionLogVersion;
+    public bool SessionActive => Phase != GameRunPhase.Idle;
 
     public GameRunPhase Phase { get; private set; } = GameRunPhase.Idle;
     public string PhaseText { get; private set; } = "就绪";
     public string LastGameMessage { get; private set; } = "";
     public GameExitOutcome LastGameOutcome { get; private set; } = GameExitOutcome.None;
     public DateTimeOffset? GameStartedAt { get; private set; }
-    public int SessionLogVersion { get; private set; }
+    public int SessionLogVersion => Volatile.Read(ref _sessionLogVersion);
     internal string? ActiveServer { get; private set; }
     public bool IsGameRunning => Phase == GameRunPhase.Running && Game is { HasExited: false };
 
-    public string[] SessionLogSnapshot()
+    public string[] SessionLogSnapshot(bool detailed = false)
     {
-        lock (_logSync) return _sessionLogs.ToArray();
+        lock (_logSync) return detailed ? _sessionLogs.ToArray() : _sessionLogs.TakeLast(32).ToArray();
     }
 
-    public static string RedactLog(string text)
-    {
-        var clean = SecretPattern.Replace(text ?? "", m => m.Groups[1].Value + m.Groups[2].Value + "***");
-        clean = Regex.Replace(clean, @"(?i)(--accessToken\s+)\S+", "$1***");
-        clean = Regex.Replace(clean, @"(?i)(--session\s+)\S+", "$1***");
-        return clean;
-    }
+    public static string RedactLog(string text) => SessionLogFilter.Clean(text);
 
     public void AppendSessionLog(string message)
     {
@@ -58,22 +54,22 @@ public sealed partial class ManagerContext
             AppEnvironment.Log(line);
             lock (_logSync)
             {
-                _sessionLogs.Add(line);
-                while (_sessionLogs.Count > 32) _sessionLogs.RemoveAt(0);
-                SessionLogVersion++;
+                if (_sessionLogs.Count == 512) _sessionLogs.Dequeue();
+                _sessionLogs.Enqueue(line);
+                Interlocked.Increment(ref _sessionLogVersion);
             }
-            _dispatcher.TryEnqueue(() => State.AddLog(line));
-            GameLogChanged?.Invoke();
         }
     }
 
-    internal async Task StartAsync(MinecraftVersion version, string player, int memory, Action<string> log, HomeServer? server = null)
+    internal async Task StartAsync(MinecraftVersion version, string player, int memory, HomeServer? server = null, string? world = null)
     {
-        if (StartingGame || IsGameRunning) throw new InvalidOperationException("游戏已在运行。");
+        if (SessionActive || StartingGame || IsGameRunning) throw new InvalidOperationException("游戏已在运行。");
         if (State.Busy) throw new InvalidOperationException("请等待当前任务结束。");
         var config = ConfigStore.Current;
+        var javaPath = config.GameJavaPath;
+        var options = config.LaunchOptions();
         var account = PlayerAccountService.Current;
-        var gameIdentity = account.LoggedIn ? account.Name : string.IsNullOrWhiteSpace(config.GamePlayerName) ? player : config.GamePlayerName.Trim();
+        var gameIdentity = account.LoggedIn ? account.Name : player.Trim();
         if (string.IsNullOrWhiteSpace(gameIdentity)) throw new InvalidOperationException("请先设置游戏身份。");
         if (server?.Maintenance == true) throw new InvalidOperationException("服务器维护中。");
         string root = version.Directory;
@@ -87,11 +83,16 @@ public sealed partial class ManagerContext
         _launchCts = cts;
         var ct = cts.Token;
         var session = ++_sessionId;
-        lock (_logSync) { _sessionLogs.Clear(); SessionLogVersion++; }
+        lock (_logSync) { _sessionLogs.Clear(); Interlocked.Increment(ref _sessionLogVersion); }
+        // 摘要仅包含阶段、耗时和运行环境数字。不要拼接游戏输出、身份或路径。
+        _stageTimes.Clear();
         var sw = Stopwatch.StartNew();
         void Stage(string text)
         {
-            AppendSessionLog(text);
+            ct.ThrowIfCancellationRequested();
+            var stage = $"[{sw.Elapsed.TotalSeconds:F1}s] {text}";
+            _stageTimes.Add(stage);
+            AppendSessionLog(stage);
             if (_dispatcher.HasThreadAccess)
             {
                 PhaseText = text;
@@ -109,8 +110,7 @@ public sealed partial class ManagerContext
             LastGameMessage = "";
             LastGameOutcome = GameExitOutcome.None;
             GameStartedAt = startedAt;
-            ActiveServer = server?.Name;
-            _gameWindow = IntPtr.Zero;
+            ActiveServer = server?.Name ?? world;
             GameChanged?.Invoke();
         });
         async Task<LaunchPrecheckException> FailPrecheckAsync(LaunchDiagnostics diagnostics, string? key, DateTimeOffset at)
@@ -142,11 +142,14 @@ public sealed partial class ManagerContext
             Stage("检查身份、Java 与内存");
             memory = Math.Clamp(memory, 512, 65536);
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+            if (ConfirmMemoryAsync != null && !await ConfirmMemoryAsync(memory))
+                throw new OperationCanceledException(ct);
+            ct.ThrowIfCancellationRequested();
             Stage("记录启动前清单");
             string? stateKey = null;
             try
             {
-                stateKey = await Task.Run(() => new UpdateEngine(root, new RepositoryService()).CaptureLaunchState(default), ct);
+                stateKey = await Task.Run(() => new UpdateEngine(root, new RepositoryService()).CaptureLaunchState(ct), ct);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { AppendSessionLog("未能记录启动前清单：" + ex.Message); }
@@ -161,6 +164,8 @@ public sealed partial class ManagerContext
             if (account.LoggedIn)
             {
                 launchAccount = await PlayerAccountService.PrepareLaunchAccountAsync(ct);
+                if (!string.Equals(launchAccount.Name, gameIdentity, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("游戏身份在准备期间已更改，请确认后重新启动。");
             }
             else
             {
@@ -178,19 +183,38 @@ public sealed partial class ManagerContext
 
             // 预检只读取文件/探测 Java/（第三方）准备 authlib-injector，不创建 Java 进程；只在全部通过后才获取进程对象。
             Stage(launchAccount.IsThirdParty ? "检查 Java、依赖与 authlib-injector" : "检查 Java、依赖与启动参数");
-            var plan = await MinecraftLauncher.PrepareAsync(version, launchAccount, memory, config.GameJavaPath,
-                server?.Address, ct);
+            var plan = await MinecraftLauncher.PrepareAsync(version, launchAccount, memory, javaPath,
+                server?.Address, ct, world, options);
+            ct.ThrowIfCancellationRequested();
             foreach (var issue in plan.Diagnostics.Issues)
                 AppendSessionLog((issue.Blocking ? "预检失败：" : "预检提醒：") + issue.Message);
             if (plan.Diagnostics.Java is { } selectedJava)
+            {
+                _stageTimes.Add($"Java {selectedJava.MajorVersion} · 最大内存 {memory} MB");
                 AppendSessionLog($"Java：{selectedJava.Describe()} · 来源：{selectedJava.Source} · 理由：{selectedJava.Reason}");
+            }
             if (!plan.Success)
                 throw await FailPrecheckAsync(plan.Diagnostics, stateKey, startedAt);
 
             Stage("准备网络代理");
-            await AcquireLaunchProxyAsync(ct);
+            while (!await AcquireLaunchProxyAsync(ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (server == null) { AppendSessionLog("代理不可用，继续普通启动。"); break; }
+                var choice = AskProxyFailureAsync == null ? ProxyFailureChoice.Cancel : await AskProxyFailureAsync();
+                if (choice == ProxyFailureChoice.Cancel) throw new OperationCanceledException(ct);
+                if (choice == ProxyFailureChoice.Retry) continue;
+                server = null;
+                ActiveServer = null;
+                // 重建普通启动方案，避免残留服务器参数或错误的诊断快照。
+                plan = await MinecraftLauncher.PrepareAsync(version, launchAccount, memory, javaPath, null, ct, options: options);
+                if (!plan.Success) throw await FailPrecheckAsync(plan.Diagnostics, stateKey, startedAt);
+                break;
+            }
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-            ConfigStore.Update(c => { c.LaunchVersion = version.Name; c.MemoryMb = memory; });
+            if (!SameClient() || State.Busy || store.HasJournal)
+                throw new InvalidOperationException("实例或更新状态已变化，请重新检查后启动。");
+            ConfigStore.Update(c => c.LaunchVersion = version.Name);
             NotificationService.Show("开始启动游戏", version.Name);
             Process process;
             try
@@ -202,25 +226,29 @@ public sealed partial class ManagerContext
                 // Process.Start 失败时诊断已被标为未创建 Java，并带有失败分类。
                 throw await FailPrecheckAsync(plan.Diagnostics, stateKey, startedAt);
             }
-            if (ct.IsCancellationRequested)
-            {
-                try { if (!process.HasExited) process.Kill(true); } catch { }
-                throw new OperationCanceledException(ct);
-            }
-            var launch = new LaunchRecord(DateTimeOffset.Now, stateKey, Launch: plan.Diagnostics);
+            _stageTimes.Add($"[{sw.Elapsed.TotalSeconds:F1}s] Java 进程已创建");
+            var launch = new LaunchRecord(DateTimeOffset.Now, stateKey, Launch: plan.Diagnostics, ProcessId: process.Id);
             OnUi(() =>
             {
                 if (session != _sessionId) return;
                 Game = process;
+                if (ct.IsCancellationRequested)
+                {
+                    try { if (!process.HasExited) process.Kill(true); }
+                    catch (Exception ex) { AppendSessionLog("结束本次启动进程失败：" + ex.Message); }
+                    return;
+                }
                 Phase = GameRunPhase.Launching;
                 PhaseText = "等待游戏窗口";
                 GameChanged?.Invoke();
             });
-            _ = MonitorSessionAsync(session, process, launch, root, server?.Name, ct, sw);
+            _ = MonitorSessionAsync(session, process, launch, root, server?.Address, ct, sw);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || ct.IsCancellationRequested)
         {
             await ReleaseAutoProxyAsync();
+            try { new LaunchRecord(startedAt, End: DateTimeOffset.Now, Cancelled: true).Write(root); }
+            catch (Exception error) { AppendSessionLog("未能保存取消记录：" + error.Message); }
             AppendSessionLog("启动已取消");
             OnUi(() =>
             {
@@ -258,6 +286,7 @@ public sealed partial class ManagerContext
     public void CancelGameLaunch()
     {
         if (Phase is not (GameRunPhase.Preparing or GameRunPhase.Launching)) return;
+        if (Phase == GameRunPhase.Launching && Game is { HasExited: true }) return;
         Phase = GameRunPhase.Cancelling;
         PhaseText = "正在取消";
         AppendSessionLog("正在取消启动…");
@@ -271,7 +300,7 @@ public sealed partial class ManagerContext
     }
 
     private async Task MonitorSessionAsync(int session, Process process, LaunchRecord launch, string root,
-        string? serverName, CancellationToken ct, Stopwatch sw)
+        string? serverAddress, CancellationToken ct, Stopwatch sw)
     {
         void Record(LaunchRecord record)
         {
@@ -291,13 +320,20 @@ public sealed partial class ManagerContext
             }
             if (running && !ct.IsCancellationRequested)
             {
+                launch = launch with { WindowShown = DateTimeOffset.Now };
+                Record(launch);
                 var elapsed = sw.Elapsed;
+                _stageTimes.Add($"[{elapsed.TotalSeconds:F1}s] 游戏窗口已出现");
                 AppendSessionLog($"游戏窗口已出现（{elapsed.TotalSeconds:F1}s）");
                 OnUi(() =>
                 {
-                    if (session != _sessionId) return;
-                    _gameWindow = window;
+                    if (session != _sessionId || ct.IsCancellationRequested || Phase != GameRunPhase.Launching) return;
                     Phase = GameRunPhase.Running;
+                    if (serverAddress != null)
+                    {
+                        try { ConfigStore.Update(c => c.LastQuickServer = serverAddress); }
+                        catch (Exception ex) { AppendSessionLog("未能记录直连目标：" + ex.Message); }
+                    }
                     PhaseText = "游戏运行中";
                     StartingGame = false;
                     GameChanged?.Invoke();
@@ -315,10 +351,10 @@ public sealed partial class ManagerContext
         var end = DateTimeOffset.Now;
         var code = 0;
         try { code = process.ExitCode; } catch { }
-        Record(launch with { End = end, Code = code });
+        _stageTimes.Add($"[{sw.Elapsed.TotalSeconds:F1}s] 进程退出，退出码 {code}");
         var cancelled = ct.IsCancellationRequested;
+        Record(launch with { End = end, Code = code, Cancelled = cancelled });
         var outcome = cancelled ? GameExitOutcome.Cancelled :
-            !running && code != 0 ? GameExitOutcome.LaunchFailed :
             !running ? GameExitOutcome.LaunchFailed :
             code == 0 ? GameExitOutcome.Normal : GameExitOutcome.Crashed;
         var message = cancelled ? "已取消本次启动。" :
@@ -342,30 +378,28 @@ public sealed partial class ManagerContext
             }
             catch (Exception ex) { AppendSessionLog("未能生成失败分析：" + ex.Message); }
         }
+        // 完成资源回收后再允许下次启动，防止旧会话释放新连接。
+        await ReleaseAutoProxyAsync();
         AppendSessionLog(message + $" 运行 {(end - launch.Start).TotalSeconds:F1}s");
         OnUi(() =>
         {
             if (session != _sessionId) return;
             Phase = GameRunPhase.Idle;
             StartingGame = false;
-            _gameWindow = IntPtr.Zero;
             ActiveServer = null;
             LastGameOutcome = outcome;
             LastGameMessage = message;
             PhaseText = outcome switch { GameExitOutcome.Normal => "游戏已退出", GameExitOutcome.Cancelled => "已取消启动", GameExitOutcome.Crashed => "游戏异常退出", _ => "启动失败" };
-            if (Game == process) { /* keep exited process for ExitCode display */ }
             GameChanged?.Invoke();
             NotificationService.UpdateCompleted("游戏", message);
         });
-        await ReleaseAutoProxyAsync();
     }
 
     public bool ActivateGameWindow()
     {
         if (!IsGameRunning || Game == null) return false;
-        var window = _gameWindow != IntPtr.Zero && IsWindow(_gameWindow) ? _gameWindow : FindGameWindow(Game);
+        var window = FindGameWindow(Game);
         if (window == IntPtr.Zero) return false;
-        _gameWindow = window;
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         else ShowWindow(window, SW_SHOW);
         var ok = SetForegroundWindow(window);
@@ -379,11 +413,36 @@ public sealed partial class ManagerContext
         {
             process.Refresh();
             var handle = process.MainWindowHandle;
-            if (handle != IntPtr.Zero && IsWindowVisible(handle)) return handle;
+            if (ValidWindow(handle, process.Id)) return handle;
+            // MainWindowHandle 可能仍是辅助窗口。只枚举本进程的无所有者可见顶层窗口。
+            var selected = IntPtr.Zero;
+            EnumWindows((candidate, _) =>
+            {
+                if (!ValidWindow(candidate, process.Id)) return true;
+                selected = candidate;
+                return false;
+            }, IntPtr.Zero);
+            return selected;
         }
         catch { }
         return IntPtr.Zero;
     }
+
+    private static bool ValidWindow(IntPtr handle, int pid)
+    {
+        if (handle == IntPtr.Zero || !IsWindow(handle) || !IsWindowVisible(handle) ||
+            GetWindowThreadProcessId(handle, out var owner) == 0 || owner != pid || GetWindow(handle, 4) != IntPtr.Zero)
+            return false;
+        var name = new System.Text.StringBuilder(128);
+        if (GetClassName(handle, name, name.Capacity) == 0) return false;
+        return name.ToString() is not ("ConsoleWindowClass" or "PseudoConsoleWindow" or "SunAwtToolkit" or "tooltips_class32" or "#32770");
+    }
+
+    private delegate bool WindowCallback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
 
     private static void MinimizeManager()
     {
@@ -404,7 +463,6 @@ public sealed partial class ManagerContext
 
     private const int SW_SHOW = 5;
     private const int SW_RESTORE = 9;
-    private const int SW_SHOWASYNC = 9;
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);

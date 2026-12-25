@@ -3,6 +3,14 @@ using System.Text.Json.Serialization;
 
 namespace SweetPotatoManager.Services.Diagnostics;
 
+/// <summary>单次启动的高级选项。零初始内存表示自动分配，未指定尺寸时沿用游戏默认值。</summary>
+public sealed record LaunchOptions(int InitialMemoryMb, bool OverrideSize, int Width, int Height, bool Fullscreen)
+{
+    public string? Validate(int maximum) =>
+        InitialMemoryMb < 0 || InitialMemoryMb > maximum ? "初始内存不能高于最大内存，填 0 使用自动分配。" :
+        OverrideSize && (Width <= 0 || Height <= 0) ? "游戏窗口宽度和高度必须为正整数。" : null;
+}
+
 /// <summary>稳定标识，不随界面文案改名；写入启动记录后可用于比较和筛选。</summary>
 public static class LaunchIssueKinds
 {
@@ -38,6 +46,7 @@ public static class LaunchIssueKinds
     public const string JavaMissing = "java-missing";
     public const string JavaUnreadable = "java-unreadable";
     public const string JavaProbeFailed = "java-probe-failed";
+    public const string JavaVersionHigher = "java-version-higher";
     public const string JavaVersionIncompatible = "java-version-incompatible";
     public const string JavaArchitectureMismatch = "java-architecture-mismatch";
     public const string ArgumentUnresolved = "argument-unresolved";
