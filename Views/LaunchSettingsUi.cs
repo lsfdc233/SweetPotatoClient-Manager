@@ -113,8 +113,9 @@ public sealed partial class LaunchPage
     /// <summary>所有账号/皮肤菜单动作的统一守护：同一时间只执行一个异步操作，并兜底展示错误。</summary>
     private async Task RunIdentityActionAsync(Func<Task> action)
     {
-        if (_identityBusy) return;
+        if (_identityBusy || _context.SessionActive || _context.State.Busy) return;
         _identityBusy = true;
+        _context.State.Busy = true;
         try
         {
             await action();
@@ -130,17 +131,24 @@ public sealed partial class LaunchPage
         finally
         {
             _identityBusy = false;
+            _context.State.Busy = false;
             UpdateIdentity();
         }
     }
 
     private void SaveOfflineName()
     {
-        if (_offlineBox?.Visibility != Visibility.Visible) return;
+        if (_context.SessionActive || _offlineBox?.Visibility != Visibility.Visible) return;
         _offlineBox.Visibility = Visibility.Collapsed;
         var name = _offlineBox.Text.Trim();
         if (name.Length == 0) return;
-        PlayerAccountService.SetOffline(name);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_]{1,16}$"))
+        {
+            RuntimeError("游戏身份需为 1–16 位字母、数字或下划线。");
+            return;
+        }
+        try { PlayerAccountService.SetOffline(name); }
+        catch (Exception ex) { RuntimeError("游戏身份未能保存：" + ex.Message); return; }
         _avatarAttemptKey = null;
         UpdateIdentity();
         RefreshPage();
@@ -762,6 +770,7 @@ public sealed partial class LaunchPage
 
     private void PerformanceTick(object? sender, object e)
     {
+        RefreshLaunchLog();
         var cpu = SampleCpu();
         SampleMemory(out var used, out var total);
         for (int i = 0; i < 59; i++) { _cpuHistory[i] = _cpuHistory[i + 1]; _ramHistory[i] = _ramHistory[i + 1]; }
@@ -800,7 +809,7 @@ public sealed partial class LaunchPage
         catch { return 0; }
     }
 
-    private static void SampleMemory(out ulong used, out ulong total)
+    internal static void SampleMemory(out ulong used, out ulong total)
     {
         used = 0; total = 0;
         try

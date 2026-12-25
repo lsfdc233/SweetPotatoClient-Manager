@@ -21,6 +21,7 @@ internal sealed class RunEvidence
     public bool Runtime { get; set; }
     public List<string> Clues { get; set; } = [];
     public string? StateKey { get; set; }
+    public bool Cancelled { get; set; }
     public int? ExitCode { get; set; }
     public string? LaunchId { get; set; }
     public string? FailureKind { get; set; }
@@ -210,7 +211,8 @@ internal static class GameLog
     {
         if (run.Clues.Count >= 14 || text.Contains("accessToken", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("Command Line:") || text.Contains("[CHAT]")) return;
-        var clue = text.Trim();
+        var clue = SessionLogFilter.Clean(text.Trim());
+        if (clue.Length == 0) return;
         if (clue.Length > 220) clue = clue[..220] + "…";
         if (!run.Clues.Contains(clue)) run.Clues.Add(clue);
     }

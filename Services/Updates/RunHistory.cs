@@ -4,7 +4,7 @@ using SweetPotatoManager.Services.Diagnostics;
 
 namespace SweetPotatoManager.Services.Updates;
 
-public enum RunStatus { Unknown, Started, World, Stopped, LaunchFailure, RuntimeCrash, Crash }
+public enum RunStatus { Unknown, Started, World, Stopped, LaunchFailure, RuntimeCrash, Crash, Cancelled }
 public enum RunResult { Unknown, Success, Failure }
 public sealed record GameRun(DateTimeOffset Start, DateTimeOffset End, RunStatus Status, bool Estimated,
     bool World, string Summary, string[] Sources, string[] Evidence, string? StateKey)
@@ -17,7 +17,7 @@ public sealed record GameRun(DateTimeOffset Start, DateTimeOffset End, RunStatus
     public string? LaunchId { get; init; }
     public RunResult Result => Status switch
     {
-        RunStatus.Unknown => RunResult.Unknown,
+        RunStatus.Unknown or RunStatus.Cancelled => RunResult.Unknown,
         RunStatus.Started or RunStatus.World or RunStatus.Stopped => RunResult.Success,
         _ => RunResult.Failure
     };
@@ -25,13 +25,13 @@ public sealed record GameRun(DateTimeOffset Start, DateTimeOffset End, RunStatus
     {
         RunStatus.Started => "已启动", RunStatus.World => "已进入世界", RunStatus.Stopped => "正常退出",
         RunStatus.LaunchFailure => "启动失败", RunStatus.RuntimeCrash => "运行中崩溃",
-        RunStatus.Crash => "游戏异常退出", _ => "证据不足"
+        RunStatus.Cancelled => "已取消启动", RunStatus.Crash => "游戏异常退出", _ => "证据不足"
     };
 }
 
 public sealed record RunScan(List<GameRun> Runs, int Parsed, List<string> Skipped);
 public sealed record LaunchRecord(DateTimeOffset Start, string? StateKey = null, DateTimeOffset? End = null, int? Code = null,
-    LaunchDiagnostics? Launch = null)
+    LaunchDiagnostics? Launch = null, bool Cancelled = false, DateTimeOffset? WindowShown = null, int? ProcessId = null)
 {
     public void Write(string root)
     {
@@ -156,14 +156,21 @@ public static class RunHistory
         {
             var launchId = launch.Start.UtcTicks.ToString(CultureInfo.InvariantCulture);
             var diag = launch.Launch;
-            if (diag != null && (!diag.PrecheckPassed || !diag.ProcessStarted))
+            if (launch.Cancelled && launch.ProcessId == null && launch.Code == null)
+            {
+                // 准备阶段没有游戏进程，不能按时间吞掉其他启动器的日志。
+                sessions.Add([new RunEvidence { Source = "管理器启动记录", Cancelled = true, Start = launch.Start,
+                    End = launch.End ?? launch.Start, LaunchId = launchId, Clues = ["在创建游戏进程前取消"] }]);
+                continue;
+            }
+            if (!launch.Cancelled && diag != null && (!diag.PrecheckPassed || !diag.ProcessStarted))
             {
                 // 预检失败从未创建 Java 进程：这是独立的管理器证据，不能按时间并入附近日志
                 // （附近日志可能来自外部启动器），也不声称成功创建了 Java。
                 var clues = new List<string>();
                 foreach (var line in (diag.FailureDetail ?? "").Split('\n',
                              StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    if (clues.Count < 12) clues.Add(line);
+                    if (clues.Count < 12 && SessionLogFilter.Clean(line).Length > 0) clues.Add(line);
                 if (clues.Count == 0 && !string.IsNullOrWhiteSpace(diag.FailureLabel)) clues.Add(diag.FailureLabel);
                 clues.Add("未创建 Java 进程（启动前检查未通过）");
                 sessions.Add([
@@ -180,9 +187,11 @@ public static class RunHistory
             var evidence = new RunEvidence
             {
                 Source = "管理器启动记录", Launch = true, Start = launch.Start, End = launch.End ?? launch.Start,
-                StateKey = launch.StateKey, ExitCode = launch.Code, LaunchId = launchId,
+                Cancelled = launch.Cancelled, StateKey = launch.StateKey, ExitCode = launch.Code, LaunchId = launchId,
                 Clues = launch.Code == null ? ["管理器已启动 Java 进程"] : [$"Java 进程退出码 {launch.Code}"]
             };
+            if (launch.WindowShown is { } shown)
+                evidence.Clues.Add($"游戏窗口出现于 {shown:HH:mm:ss}，启动后 {(shown - launch.Start).TotalSeconds:F1} 秒");
             var matches = sessions.Where(s => !s.Any(x => x.Source == evidence.Source) &&
                 s[0].Start >= launch.Start.AddSeconds(-1) && Near(s[0].Start, launch.Start, 90) &&
                 (launch.End == null || s[0].End <= launch.End.Value.AddSeconds(3))).ToList();
@@ -254,18 +263,20 @@ public static class RunHistory
         var world = entries.Any(x => x.World);
         var ready = world || entries.Any(x => x.Ready);
         var stopped = entries.Any(x => x.Stop || x.ExitCode == 0 && ready);
-        var crash = entries.Any(x => x.Crash || x.ExitCode is not (null or 0));
-        var status = crash ? ready || entries.Any(x => x.Runtime) ? RunStatus.RuntimeCrash :
+        var cancelled = entries.Any(x => x.Cancelled);
+        var crash = !cancelled && entries.Any(x => x.Crash || x.ExitCode is not (null or 0));
+        var status = cancelled ? RunStatus.Cancelled : crash ? ready || entries.Any(x => x.Runtime) ? RunStatus.RuntimeCrash :
             entries.Any(x => x.Early || x.Launch) ? RunStatus.LaunchFailure : RunStatus.Crash :
             stopped && ready ? RunStatus.Stopped : world ? RunStatus.World : ready ? RunStatus.Started : RunStatus.Unknown;
         var explicitEvidence = entries.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.FailureKind));
         var exitCode = entries.Select(x => x.ExitCode).FirstOrDefault(x => x != null);
         var details = explicitEvidence == null ? [] : explicitEvidence.Clues
             .Where(x => x != "未创建 Java 进程（启动前检查未通过）").ToArray();
-        var failure = crash ? FailureClassifier.Classify(entries.SelectMany(x => x.Clues), exitCode,
+        var failure = crash ? FailureClassifier.Classify(entries.SelectMany(x => x.Clues).Select(SessionLogFilter.Clean), exitCode,
             explicitEvidence?.FailureKind, explicitEvidence?.FailureLabel, details) : null;
         var summary = failure?.Label ?? status switch
         {
+            RunStatus.Cancelled => "用户取消了本次启动",
             RunStatus.Stopped => world ? "已进入世界 · 正常退出" : "启动完成 · 正常退出",
             RunStatus.Unknown => "未发现明确的启动完成或崩溃证据",
             _ => "未确认退出结果"
@@ -274,7 +285,7 @@ public static class RunHistory
         var end = timed.Count > 0 ? timed.Max(x => x.End) : entries.Max(x => x.End);
         return new(entries.Min(x => x.Start), end, status, entries.All(x => x.Estimated), world, summary,
             entries.Select(x => x.Source).Distinct().ToArray(),
-            entries.OrderByDescending(x => x.Report).SelectMany(x => x.Clues).Distinct().ToArray(),
+            entries.OrderByDescending(x => x.Report).SelectMany(x => x.Clues).Select(SessionLogFilter.Clean).Where(x => x.Length != 0).Distinct().ToArray(),
             entries.Select(x => x.StateKey).FirstOrDefault(x => x != null))
         {
             Failure = failure,

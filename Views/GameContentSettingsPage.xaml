@@ -11,12 +11,9 @@
         <StackPanel Spacing="2">
             <TextBlock Text="设置" FontSize="22" FontWeight="SemiBold"/>
             <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                       Text="安全编辑 options.txt 中常用的窗口、画面、声音、控制与聊天选项。其余字段（按键绑定、资源包列表等）可前往「配置文件」页的完整编辑器修改；也可以直接点上方按钮打开完整编辑器并定位 options.txt。"/>
+                       Text="编辑 options.txt 中常用的窗口、画面、声音、控制与聊天选项。其他字段可在「Minecraft 与 Mod 配置」中查看。"/>
         </StackPanel>
         <StackPanel Grid.Row="1" Spacing="6">
-            <InfoBar x:Name="RunNotice" IsOpen="False" IsClosable="False" Severity="Warning"
-                     Title="只读模式（游戏运行中）"
-                     Message="options.txt 暂时不可保存。退出游戏后，点击「重新读取」再编辑。"/>
             <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" Severity="Success"/>
         </StackPanel>
         <Border Grid.Row="2" Padding="14" CornerRadius="10"

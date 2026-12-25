@@ -12,7 +12,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="1">
                     <TextBlock Text="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    <TextBlock Text="{Binding Subtitle}" Visibility="{Binding SubtitleVisibility}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextTrimming="CharacterEllipsis" MaxLines="1"/>
                 </StackPanel>
                 <Border Grid.Column="1" VerticalAlignment="Top" Margin="0,2,0,0" Padding="6,1" CornerRadius="4"
@@ -31,20 +31,24 @@
         </Grid.RowDefinitions>
         <TextBlock Text="游戏设置" Style="{StaticResource ListPageTitle}"/>
         <Pivot x:Name="SettingsPivot" Grid.Row="1" SelectionChanged="PivotChanged">
-            <PivotItem Header="启动" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <PivotItem Header="启动设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                 <Frame x:Name="StartFrame"/>
             </PivotItem>
-            <PivotItem Header="设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-                <Frame x:Name="OptionsFrame"/>
-            </PivotItem>
-            <PivotItem Header="配置文件" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-                <Grid Margin="0,8,0,0" ColumnSpacing="20">
+            <PivotItem Header="游戏设置" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+              <Grid RowSpacing="8">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="18">
+                    <RadioButton x:Name="ConfigTab" GroupName="GameSection" Content="Minecraft 与 Mod 配置" IsChecked="True" Checked="GameSectionChanged"/>
+                    <RadioButton x:Name="ContentTab" GroupName="GameSection" Content="游戏内容与存档" Checked="GameSectionChanged"/>
+                </StackPanel>
+                <Frame x:Name="OptionsFrame" Grid.Row="1" Visibility="Collapsed"/>
+                <Grid x:Name="ConfigPane" Grid.Row="1" ColumnSpacing="24">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="330"/>
+                        <ColumnDefinition Width="246"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- 左：搜索、归属筛选与配置/结果列表 -->
+                    <!-- 左：Mod / 分组目录，搜索时显示结果 -->
                     <Grid RowSpacing="8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -57,16 +61,32 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="SearchBox" PlaceholderText="搜索字段 / 中文名 / 配置名（Enter 直达）"
+                            <TextBox x:Name="SearchBox" PlaceholderText="搜索 Mod、配置或原始键"
                                      TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown" IsSpellCheckEnabled="False"/>
                             <Button x:Name="ClearSearchButton" Grid.Column="1" Content="清除" Click="ClearSearch_Click"
                                     Style="{ThemeResource SubtleButtonStyle}" Padding="8,5" Visibility="Collapsed"/>
                         </Grid>
-                        <ComboBox x:Name="OwnerFilter" Grid.Row="1" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OwnerFilter_SelectionChanged" PlaceholderText="全部归属"/>
-                        <ListView x:Name="FileList" Grid.Row="2" SelectionMode="Single" SelectionChanged="FileList_SelectionChanged"
-                                  HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ConfigListItemTemplate}"
-                                  ShowsScrollingPlaceholders="False"/>
+                        <Grid Grid.Row="2">
+                            <ListView x:Name="FileList" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="DirectoryClick"
+                                      Loaded="DirectoryLoaded" HorizontalContentAlignment="Stretch"
+                                      ItemTemplate="{StaticResource ConfigListItemTemplate}" ShowsScrollingPlaceholders="False">
+                                <ListView.ItemContainerTransitions>
+                                    <TransitionCollection><AddDeleteThemeTransition/><RepositionThemeTransition/></TransitionCollection>
+                                </ListView.ItemContainerTransitions>
+                            </ListView>
+                            <Border x:Name="TopFade" Height="22" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed">
+                                <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="{ThemeResource SystemChromeMediumLowColor}" Offset="0"/>
+                                    <GradientStop Color="Transparent" Offset="1"/>
+                                </LinearGradientBrush></Border.Background>
+                            </Border>
+                            <Border x:Name="BottomFade" Height="22" VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed">
+                                <Border.Background><LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+                                    <GradientStop Color="{ThemeResource SystemChromeMediumLowColor}" Offset="0"/>
+                                    <GradientStop Color="Transparent" Offset="1"/>
+                                </LinearGradientBrush></Border.Background>
+                            </Border>
+                        </Grid>
                         <Grid Grid.Row="3" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -88,7 +108,7 @@
                     <Grid Grid.Column="1">
                         <StackPanel x:Name="NoSelectionState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
                             <FontIcon Glyph="&#xE70F;" FontSize="34" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                            <TextBlock Text="选择左侧配置文件，或搜索字段直达" FontSize="15"
+                            <TextBlock Text="选择左侧 Mod，或搜索字段直达" FontSize="15"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                             <TextBlock Text="支持 TOML、JSON/JSON5/JSONC、options.txt 与旧式键值配置；数组等复杂值仅只读预览。"
                                        FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
@@ -150,12 +170,13 @@
                                 <InfoBar x:Name="DocNotice" IsOpen="False" IsClosable="False" Severity="Warning"/>
                                 <InfoBar x:Name="ActionNotice" IsOpen="False" IsClosable="True" Severity="Success"/>
                             </StackPanel>
-                            <ScrollViewer x:Name="FieldsScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ScrollViewer x:Name="FieldsScroll" Grid.Row="3" ViewChanged="FieldsViewChanged" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <StackPanel x:Name="FieldsHost" Spacing="8" Padding="0,4,10,24"/>
                             </ScrollViewer>
                         </Grid>
                     </Grid>
                 </Grid>
+              </Grid>
             </PivotItem>
         </Pivot>
     </Grid>

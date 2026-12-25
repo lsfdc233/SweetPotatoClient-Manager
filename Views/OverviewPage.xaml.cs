@@ -29,8 +29,9 @@ public sealed partial class OverviewPage : Page
     private bool _pendingWelcome;
     private bool _loaded;
     private bool _hasJournal;
+    private bool _leftPlay, _showCancel;
     private int _shownLogVersion = -1;
-    private readonly DispatcherTimer _logTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
+    private readonly DispatcherTimer _logTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private static string Hello => DateTime.Now.Hour switch
     {
         < 5 => "夜深了",
@@ -44,6 +45,16 @@ public sealed partial class OverviewPage : Page
     {
         InitializeComponent();
         _logTimer.Tick += (_, _) => UpdateLogView();
+        Play.PointerExited += (_, _) => SetPlayHover(false);
+        Play.PointerEntered += (_, _) => SetPlayHover(true);
+        Play.AddHandler(KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, e) =>
+        {
+            if (_context.StartingGame && e.Key is Windows.System.VirtualKey.Escape or Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
+            {
+                e.Handled = true;
+                _context.CancelGameLaunch();
+            }
+        }), true);
         InitializeQuickSettings();
         try { _home = HomeSettings.Read(SettingsPath); }
         catch (Exception ex) { Warn("首页设置读取失败：" + ex.Message); }
@@ -55,7 +66,10 @@ public sealed partial class OverviewPage : Page
             _loaded = true;
             _context.StateChanged += Sync;
             _context.GameChanged += GameChanged;
-            _logTimer.Start();
+            if (AppServices.MainWindow is MainWindow window) window.WindowActivityChanged += SyncLogTimer;
+            _leftPlay = _context.StartingGame;
+            _showCancel = false;
+            SyncLogTimer();
             ApplyStyle();
             RefreshData();
             if (_pendingWelcome) WelcomeToday();
@@ -65,6 +79,7 @@ public sealed partial class OverviewPage : Page
             _loaded = false;
             _context.StateChanged -= Sync;
             _context.GameChanged -= GameChanged;
+            if (AppServices.MainWindow is MainWindow window) window.WindowActivityChanged -= SyncLogTimer;
             _logTimer.Stop();
             StopWork();
             EndWelcome();
@@ -170,19 +185,12 @@ public sealed partial class OverviewPage : Page
     }
 
     private bool Running => _context.IsGameRunning;
-    private string GameIdentity
-    {
-        get
-        {
-            var account = PlayerAccountService.Current;
-            if (account.LoggedIn) return account.Name;
-            var c = ConfigStore.Current;
-            return string.IsNullOrWhiteSpace(c.GamePlayerName) ? c.PlayerName : c.GamePlayerName;
-        }
-    }
-    private bool Launchable => !_context.State.Busy && !_context.StartingGame && !Running &&
-        _context.State.Client.Exists && _version != null && !string.IsNullOrEmpty(_version.JavaPath) &&
-        !string.IsNullOrWhiteSpace(_context.State.PlayerName);
+    private static string GameIdentity => PlayerAccountService.Current.Name;
+
+    private bool Launchable => !_context.State.Busy && !_context.SessionActive && !_hasJournal &&
+        _context.State.Client.Exists && _version != null &&
+        File.Exists(string.IsNullOrWhiteSpace(ConfigStore.Current.GameJavaPath) ? _version.JavaPath : ConfigStore.Current.GameJavaPath)
+        && !string.IsNullOrWhiteSpace(GameIdentity);
 
     private void UpdateActions()
     {
@@ -196,8 +204,8 @@ public sealed partial class OverviewPage : Page
         {
             var cancelling = _context.Phase == GameRunPhase.Cancelling;
             title = _context.PhaseText;
-            action = cancelling ? "正在取消" : "取消启动";
-            icon = cancelling ? "\uE769" : "\uE711";
+            action = cancelling ? "正在取消" : _showCancel ? "取消启动" : title;
+            icon = cancelling || !_showCancel ? "\uE769" : "\uE711";
         }
         else if (Running)
         {
@@ -213,12 +221,15 @@ public sealed partial class OverviewPage : Page
         else if (string.IsNullOrWhiteSpace(GameIdentity)) { title = "请先设置游戏身份"; action = "设置游戏身份"; icon = "\uE77B"; }
         else if (string.IsNullOrEmpty(java) || !File.Exists(java)) { title = "没有找到 Java"; action = "配置 Java"; icon = "\uE713"; }
         else { title = "就绪"; action = "启动游戏"; icon = "\uE768"; }
+        if (!_context.StartingGame) _leftPlay = _showCancel = false;
+        AutomationProperties.SetName(Play, _context.StartingGame ? $"{action}，按 Esc 取消启动" : action);
         Status.Text = title;
         Light.Fill = Color(Launchable || Running ? 0x72efbdU : 0xffd585U);
         PlayText.Text = action;
         PlayIcon.Glyph = icon;
         Play.IsEnabled = _context.StartingGame ? _context.Phase != GameRunPhase.Cancelling : !state.Busy && !_loadingVersion;
         GearButton.IsEnabled = !_context.StartingGame && !Running && !state.Busy;
+        SessionDetails.Visibility = _context.GameStartedAt.HasValue ? Visibility.Visible : Visibility.Collapsed;
         SessionMessage.Text = _context.LastGameMessage;
         SessionMessage.Visibility = !_context.StartingGame && !Running && _context.LastGameMessage.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
@@ -228,11 +239,21 @@ public sealed partial class OverviewPage : Page
         Updates.IsEnabled = !state.Busy && !_context.StartingGame && !Running;
     }
 
+    private void SessionDetailsClicked(object sender, RoutedEventArgs e) => AppServices.Navigate("session");
+
+    private void SetPlayHover(bool inside)
+    {
+        if (!_context.StartingGame) return;
+        if (!inside) _leftPlay = true;
+        _showCancel = inside && _leftPlay;
+        UpdateActions();
+    }
+
     private void PlayClicked(object sender, RoutedEventArgs e)
     {
         if (_context.StartingGame)
         {
-            _context.CancelGameLaunch();
+            if (_showCancel) _context.CancelGameLaunch();
             UpdateActions();
             return;
         }
@@ -242,22 +263,25 @@ public sealed partial class OverviewPage : Page
                 Warn("暂未找到本次游戏窗口，请从任务栏切换回游戏。");
             return;
         }
-        if (!_context.State.Client.Exists) { AppServices.Navigate("settings"); return; }
+        if (!_context.State.Client.Exists) { AppServices.Navigate("install"); return; }
         if (_hasJournal) { AppServices.Navigate("client"); return; }
-        if (_version == null) { AppServices.Navigate("settings"); return; }
-        if (string.IsNullOrWhiteSpace(GameIdentity)) { GearClicked(sender, e); return; }
+        if (_version == null) { AppServices.Navigate("install"); return; }
+        if (string.IsNullOrWhiteSpace(GameIdentity)) { _quickFlyout?.ShowAt(GearButton); return; }
         var config = ConfigStore.Current;
         var java = string.IsNullOrWhiteSpace(config.GameJavaPath) ? _version.JavaPath : config.GameJavaPath;
-        if (string.IsNullOrEmpty(java) || !File.Exists(java)) { AppServices.Navigate("settings"); return; }
+        if (string.IsNullOrEmpty(java) || !File.Exists(java)) { AppServices.Navigate("java"); return; }
         Start(null);
     }
 
-    private async void Start(HomeServer? server)
+    private async void Start(HomeServer? server, string? world = null)
     {
+        if (_memorySaveFailed) { _quickFlyout?.ShowAt(GearButton); Warn("请先确认并保存最大内存。"); return; }
+        _leftPlay = server != null || world != null;
+        _showCancel = false;
         if (!Launchable || _version == null) { Warn("请先检查玩家名、客户端和 Java，或等待当前任务完成。"); return; }
         try
         {
-            await _context.StartAsync(_version, GameIdentity, ConfigStore.Current.MemoryMb, _context.AddLog, server);
+            await _context.StartAsync(_version, GameIdentity, ConfigStore.Current.MemoryMb, server, world);
         }
         catch (Exception ex) { Warn("启动失败：" + ex.Message); }
     }
@@ -267,8 +291,20 @@ public sealed partial class OverviewPage : Page
     {
         UpdateActions();
         DrawTiles();
-        UpdateLogView();
+        SyncLogTimer();
         if (!_context.StartingGame && !Running) RefreshData();
+    }
+
+    private void SyncLogTimer()
+    {
+        if (!_loaded || AppServices.MainWindow is not MainWindow { IsWindowActive: true })
+        {
+            _logTimer.Stop();
+            return;
+        }
+        if (_context.SessionActive) _logTimer.Start();
+        else _logTimer.Stop();
+        UpdateLogView();
     }
 
     private void UpdateLogView()

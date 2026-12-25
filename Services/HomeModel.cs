@@ -12,7 +12,7 @@ internal sealed class HomeSettings
         new("server",2,2), new("updates",2,1), new("quick",2,2), new("tasks",2,1),
         new("backup",1,1), new("version",1,1)];
     public static readonly string[] Shortcuts = ["游戏目录","我的截图","模组目录","光影包","启动设置","崩溃报告","资源包","服务器 Wiki",
-        "本地存档","检查更新","历史与恢复","备份配置","游戏日志","管理器更新","刷新客户端","玩家名"];
+        "本地存档","进入存档","最近存档","最近服务器","检查更新","历史与恢复","备份配置","游戏日志","管理器更新","刷新客户端","玩家名"];
     public int Style { get; set; }
     public bool Daily { get; set; } = true;
     public bool Crashes { get; set; }
@@ -96,7 +96,7 @@ internal sealed record HomeDay(DateOnly Date, GameRun[] Runs, TimeSpan Duration,
             var cursor = start;
             foreach (var run in runs.OrderBy(r => r.Start))
             {
-                if (run.Status is RunStatus.LaunchFailure or RunStatus.Unknown or RunStatus.Crash) continue;
+                if (run.Status is RunStatus.LaunchFailure or RunStatus.Unknown or RunStatus.Cancelled or RunStatus.Crash) continue;
                 var left = run.Start > cursor ? run.Start : cursor;
                 var right = run.End < end ? run.End : end;
                 if (right <= left) continue;

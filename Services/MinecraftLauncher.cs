@@ -86,12 +86,12 @@ public static class MinecraftLauncher
     /// </summary>
     public static LaunchPlan Prepare(MinecraftVersion version, LaunchAccount account, int memoryMb,
         string? configuredJavaPath, string? server = null, CancellationToken ct = default,
-        LaunchAuthlibAssets? authlib = null)
+        LaunchAuthlibAssets? authlib = null, string? world = null, LaunchOptions? options = null)
     {
         if (server != null && !HomeServer.Endpoint(server, out _, out _)) throw new ArgumentException("无效的服务器地址。");
         return LaunchPlanning.Build(
             new LaunchEnvironment(version.Directory, version.Name, version.JsonId, version.Root, version.JsonPath),
-            account, memoryMb, configuredJavaPath, server, AppInfo.Version, ct, authlib: authlib);
+            account, memoryMb, configuredJavaPath, server, AppInfo.Version, ct, authlib: authlib, world: world, options: options);
     }
 
     /// <summary>
@@ -100,12 +100,12 @@ public static class MinecraftLauncher
     /// 不会创建 Java 进程，也不会伪造 javaagent 参数。
     /// </summary>
     public static async Task<LaunchPlan> PrepareAsync(MinecraftVersion version, LaunchAccount account, int memoryMb,
-        string? configuredJavaPath, string? server = null, CancellationToken ct = default)
+        string? configuredJavaPath, string? server = null, CancellationToken ct = default, string? world = null, LaunchOptions? options = null)
     {
         if (server != null && !HomeServer.Endpoint(server, out _, out _)) throw new ArgumentException("无效的服务器地址。");
         LaunchAuthlibAssets? authlib = null;
         if (account.IsThirdParty) authlib = await PrepareAuthlibAsync(account, ct).ConfigureAwait(false);
-        return await Task.Run(() => Prepare(version, account, memoryMb, configuredJavaPath, server, ct, authlib), ct)
+        return await Task.Run(() => Prepare(version, account, memoryMb, configuredJavaPath, server, ct, authlib, world, options), ct)
             .ConfigureAwait(false);
     }
 

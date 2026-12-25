@@ -221,6 +221,7 @@ public sealed partial class ManagerContext
 
     public async Task<bool> InstallAsync(string target)
     {
+        if (SessionActive || State.Busy) return false;
         State.Busy = true;
         State.Phase = "安装客户端";
         State.Progress = 0;
@@ -251,13 +252,16 @@ public sealed partial class ManagerContext
 
     public async Task<bool> SelectAsync(string target)
     {
-        var ok = await Task.Run(() => _clientService.Select(target, AddLog));
-        if (ok)
+        if (SessionActive || State.Busy) return false;
+        State.Busy = true;
+        try
         {
+            if (!await Task.Run(() => _clientService.Select(target, AddLog))) return false;
             State.ClientPath = target;
             await RefreshClientAsync();
+            return true;
         }
-        return ok;
+        finally { State.Busy = false; }
     }
 
     public async Task<bool> SavePlayerAsync(string name)

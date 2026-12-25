@@ -22,6 +22,8 @@ public sealed partial class InstallPage : Page
         };
     }
 
+    private void BackToLaunch(object sender, RoutedEventArgs e) => AppServices.Navigate("launch");
+
     private void RefreshCurrent()
     {
         var client = _context.State.Client;

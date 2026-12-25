@@ -89,8 +89,6 @@ public static class PlayerAccountService
                     loaded.SkinFile = Clean(loaded.SkinFile);
                     loaded.AvatarFile = Clean(loaded.AvatarFile);
                     loaded.CapeFile = Clean(loaded.CapeFile);
-                    if (string.IsNullOrWhiteSpace(loaded.Name))
-                        loaded.Name = Clean(ConfigStore.Current.GamePlayerName);
                     return loaded;
                 }
             }
@@ -99,7 +97,11 @@ public static class PlayerAccountService
         {
             AppEnvironment.Log("读取账号信息失败：" + ex.Message);
         }
-        return new PlayerAccount { Mode = "offline", Name = Clean(ConfigStore.Current.GamePlayerName) };
+        // 仅首次初始化沿用原玩家名。主动退出的空账号应保持空白，不再回退到管理器身份。
+        var config = ConfigStore.Current;
+        var name = Clean(config.GamePlayerName);
+        if (name.Length == 0 && !File.Exists(AccountFile)) name = Clean(config.PlayerName);
+        return new PlayerAccount { Mode = "offline", Name = name, Uuid = name.Length == 0 ? "" : OfflineUuid(name) };
     }
 
     public static void Save()
@@ -133,7 +135,9 @@ public static class PlayerAccountService
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
         }
-        if (!string.IsNullOrWhiteSpace(account.Name))
+        // 账号文件已原子替换，缓存应与下次启动读到的账号一致。
+        _current = account;
+        if (!string.IsNullOrWhiteSpace(account.Name) && ConfigStore.Current.GamePlayerName != account.Name)
             ConfigStore.Update(config => config.GamePlayerName = account.Name);
     }
 
@@ -142,12 +146,8 @@ public static class PlayerAccountService
         name = (name ?? "").Trim();
         lock (Sync)
         {
-            var account = Current;
-            account.Mode = "offline";
-            account.Name = name;
-            account.Uuid = OfflineUuid(name);
-            ClearCredentials(account);
-            SaveCore(account);
+            // 写入失败时保留原账号（包括原在线凭据）。
+            SaveCore(new PlayerAccount { Mode = "offline", Name = name, Uuid = OfflineUuid(name) });
         }
     }
 

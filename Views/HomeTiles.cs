@@ -23,6 +23,8 @@ public sealed partial class OverviewPage
     private static string Symbol(string label) => Links.TryGetValue(label, out var entry) ? entry.Glyph : label switch
     {
         "服务器 Wiki" => "\uE774",
+        "进入存档" or "最近存档" => "\uE8B7",
+        "最近服务器" => "\uE774",
         "启动设置" => "\uE713",
         "历史与恢复" => "\uE81C",
         "备份配置" => "\uE8F1",
@@ -46,13 +48,44 @@ public sealed partial class OverviewPage
         catch (Exception ex) { Warn("无法打开：" + ex.Message); }
     }
 
+    private static bool IsTarget(string label) => label is "进入存档" or "最近存档" or "最近服务器";
+
+    private async Task StartWorldAsync(bool recent)
+    {
+        if (!Launchable) { Warn("请先确认客户端、身份和 Java 设置。"); return; }
+        var root = Root;
+        try
+        {
+            var worlds = await Task.Run(() => GameContentSaves.List(root).Where(x => x.HasLevel).ToList());
+            if (!_loaded || root != Root || !Launchable) return;
+            if (worlds.Count == 0) { Warn("当前实例未找到可进入的存档。"); return; }
+            var target = worlds[0];
+            if (!recent)
+            {
+                var choices = new ListView { ItemsSource = worlds, DisplayMemberPath = "DisplayName", SelectedIndex = 0, MaxHeight = 420, MinWidth = 300 };
+                var dialog = Dialog("选择存档", choices, "进入存档");
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || choices.SelectedItem is not GameSaveInfo selected) return;
+                target = selected;
+            }
+            if (_loaded && root == Root && Launchable) Start(null, target.FolderName);
+        }
+        catch (Exception ex) { Warn("无法读取存档：" + ex.Message); }
+    }
+
     private async void Jump(string label)
     {
         if (Links.TryGetValue(label, out var entry)) { OpenPath(entry.Folder); return; }
         switch (label)
         {
             case "服务器 Wiki": await OpenWiki(); break;
-        case "启动设置": AppServices.Navigate("settings"); break;
+            case "启动设置": AppServices.Navigate("launch"); break;
+            case "进入存档": await StartWorldAsync(false); break;
+            case "最近存档": await StartWorldAsync(true); break;
+            case "最近服务器":
+                var last = _servers.FirstOrDefault(x => string.Equals(x.Address, ConfigStore.Current.LastQuickServer, StringComparison.OrdinalIgnoreCase));
+                if (last == null || last.Maintenance) Warn("最近的直连服务器不存在或正在维护。");
+                else Start(last);
+                break;
             case "检查更新": AppServices.Navigate("client"); break;
             case "历史与恢复": AppServices.Navigate("history"); break;
             case "备份配置":
@@ -275,6 +308,7 @@ public sealed partial class OverviewPage
             bool more = !add && i == columns * rows - 1 && _home.Pins.Count > columns * rows;
             var label = add ? "添加" : more ? "更多" : _home.Pins[i];
             var btn = Btn("", () => { if (add) EditPins(); else if (more) AllPins(); else Jump(label); }, subtle: tile.Rows == 1, hint: label);
+            if (IsTarget(label)) btn.IsEnabled = !_context.SessionActive;
             btn.Padding = new Thickness(0);
             btn.HorizontalAlignment = HorizontalAlignment.Stretch; btn.VerticalAlignment = VerticalAlignment.Stretch;
             var text = Label(label, tile.Columns == 1 ? 11 : 12);
@@ -303,7 +337,12 @@ public sealed partial class OverviewPage
         var panel = new StackPanel { Spacing = 4 };
         var dialog = Dialog("快捷访问", panel, "编辑");
         string? selected = null;
-        foreach (var pin in _home.Pins) panel.Children.Add(Btn(pin, () => { selected = pin; dialog.Hide(); }, Symbol(pin), true));
+        foreach (var pin in _home.Pins)
+        {
+            var button = Btn(pin, () => { selected = pin; dialog.Hide(); }, Symbol(pin), true);
+            button.IsEnabled = !IsTarget(pin) || !_context.SessionActive;
+            panel.Children.Add(button);
+        }
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) EditPins();
         else if (selected != null) Jump(selected);
     }

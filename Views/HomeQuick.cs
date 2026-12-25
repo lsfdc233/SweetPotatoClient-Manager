@@ -13,6 +13,8 @@ public sealed partial class OverviewPage
     }
 
     private Flyout? _quickFlyout;
+    private Button? _applyIdentity;
+    private bool _memorySaveFailed;
     private TextBox? _quickIdentity;
     private TextBlock? _quickIdentityHint;
     private Slider? _quickMemory;
@@ -30,7 +32,7 @@ public sealed partial class OverviewPage
 
         panel.Children.Add(Caption("游戏身份"));
         _quickIdentity = new TextBox { PlaceholderText = "Minecraft 玩家名", MaxLength = 16 };
-        var apply = new Button { Content = "应用", MinWidth = 58 };
+        var apply = _applyIdentity = new Button { Content = "应用", MinWidth = 58 };
         apply.Click += (_, _) => SaveQuickIdentity();
         _quickIdentity.KeyDown += (_, e) =>
         {
@@ -65,7 +67,12 @@ public sealed partial class OverviewPage
             Minimum = 512, Maximum = 65536, SmallChange = 512, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             PlaceholderText = "512 ~ 65536 MB",
         };
+        _quickMemoryBox.ValueChanged += (_, _) => SaveQuickMemoryBox();
         _quickMemoryBox.LostFocus += (_, _) => SaveQuickMemoryBox();
+        _quickMemoryBox.KeyUp += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter) SaveQuickMemoryBox();
+        };
         panel.Children.Add(_quickMemoryBox);
 
         panel.Children.Add(Caption("Java 运行环境"));
@@ -88,7 +95,15 @@ public sealed partial class OverviewPage
         panel.Children.Add(more);
 
         _quickFlyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        _quickFlyout.Opening += (_, _) => RefreshQuickSettings();
+        _quickFlyout.Opening += (_, _) =>
+        {
+            if (!_memorySaveFailed) RefreshQuickSettings();
+            else _quickMemoryBox?.Focus(FocusState.Programmatic);
+        };
+        _quickFlyout.Opened += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(GameIdentity)) _quickIdentity.Focus(FocusState.Programmatic);
+        };
         GearButton.Flyout = _quickFlyout;
     }
 
@@ -103,7 +118,12 @@ public sealed partial class OverviewPage
         try
         {
             var c = ConfigStore.Current;
-            if (_quickIdentity != null) _quickIdentity.Text = string.IsNullOrWhiteSpace(c.GamePlayerName) ? c.PlayerName : c.GamePlayerName;
+            var offline = PlayerAccountService.Current.Mode == "offline";
+            if (_quickIdentity != null) { _quickIdentity.Text = GameIdentity; _quickIdentity.IsReadOnly = !offline; }
+            if (_applyIdentity != null) _applyIdentity.IsEnabled = offline;
+            if (_quickIdentityHint != null) _quickIdentityHint.Text = offline
+                ? "仅修改游戏身份，离线 UUID 会随名称改变。"
+                : "在线身份请前往「启动设置」切换，管理器登录状态不受影响。";
             if (_quickMemory != null) _quickMemory.Value = Math.Clamp(c.MemoryMb, 512, 65536);
             if (_quickMemoryBox != null) _quickMemoryBox.Value = Math.Clamp(c.MemoryMb, 512, 65536);
             if (_quickMemoryText != null) _quickMemoryText.Text = Math.Clamp(c.MemoryMb, 512, 65536) + " MB";
@@ -154,6 +174,7 @@ public sealed partial class OverviewPage
 
     private void SaveQuickIdentity()
     {
+        if (_context.SessionActive || PlayerAccountService.Current.Mode != "offline") return;
         var name = _quickIdentity?.Text.Trim() ?? "";
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_]{1,16}$"))
         {
@@ -161,7 +182,8 @@ public sealed partial class OverviewPage
             return;
         }
         var old = GameIdentity;
-        ConfigStore.Update(c => c.GamePlayerName = name);
+        try { PlayerAccountService.SetOffline(name); }
+        catch (Exception ex) { Warn("游戏身份未能保存：" + ex.Message); return; }
         _context.AddLog("快捷设置：游戏身份 " + (old == name ? name : old + " → " + name));
         if (old != name) Warn("游戏身份已切换；离线 UUID 将随名称变化，管理器登录身份不受影响。");
         UpdateActions();
@@ -176,15 +198,21 @@ public sealed partial class OverviewPage
     private void SaveQuickMemoryBox()
     {
         if (_quickSync) return;
-        if (_quickMemoryBox == null || double.IsNaN(_quickMemoryBox.Value)) return;
-        SaveMemory((int)_quickMemoryBox.Value);
+        if (_quickMemoryBox != null) SaveMemory(_quickMemoryBox.Value);
     }
 
-    private void SaveMemory(int value)
+    private void SaveMemory(double value)
     {
-        value = Math.Clamp(value, 512, 65536);
-        if (value == ConfigStore.Current.MemoryMb) return;
-        ConfigStore.Update(c => c.MemoryMb = value);
+        if (_context.SessionActive) return;
+        var previous = ConfigStore.Current.MemoryMb;
+        try { ConfigStore.SetLaunchMemory(value); _memorySaveFailed = false; }
+        catch (Exception ex)
+        {
+            _memorySaveFailed = true;
+            Warn($"内存未保存，上次有效值为 {previous} MB。{ex.Message}");
+            return;
+        }
+        if (value == previous) return;
         _context.AddLog("快捷设置：最大内存 " + value + " MB");
         _quickSync = true;
         try
@@ -200,7 +228,10 @@ public sealed partial class OverviewPage
     {
         if (_quickSync || _quickJava?.SelectedItem is not JavaChoice choice) return;
         if (ConfigStore.Current.GameJavaPath.Equals(choice.Path, StringComparison.OrdinalIgnoreCase)) return;
-        ConfigStore.Update(c => c.GameJavaPath = choice.Path);
+        if (_context.SessionActive) return;
+        var old = ConfigStore.Current.GameJavaPath;
+        try { ConfigStore.Update(c => c.GameJavaPath = choice.Path); }
+        catch (Exception ex) { ConfigStore.Current.GameJavaPath = old; Warn("Java 未保存：" + ex.Message); return; }
         _context.AddLog("快捷设置：Java " + (choice.Path.Length == 0 ? "自动选择" : choice.Path));
         UpdateActions();
     }
@@ -208,7 +239,17 @@ public sealed partial class OverviewPage
     private void SaveQuickToggle(ToggleSwitch? control, Action<AppConfig> update, string name, string value)
     {
         if (_quickSync || control == null) return;
-        ConfigStore.Update(update);
+        if (_context.SessionActive) return;
+        var config = ConfigStore.Current;
+        var previous = (config.ProxyOnGameLaunch, config.MinimizeOnLaunch);
+        try { ConfigStore.Update(update); }
+        catch (Exception ex)
+        {
+            (config.ProxyOnGameLaunch, config.MinimizeOnLaunch) = previous;
+            RefreshQuickSettings();
+            Warn(name + "未保存，已恢复上次有效值。" + ex.Message);
+            return;
+        }
         _context.AddLog("快捷设置：" + name + " " + value);
     }
 }

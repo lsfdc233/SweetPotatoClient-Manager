@@ -6,7 +6,7 @@ using System.Text;
 
 namespace SweetPotatoManager.Services;
 
-public sealed record NetworkAliasResult(bool Applied, string Message);
+public sealed record NetworkAliasResult(bool Applied, string Message, bool Created = false);
 
 /// <summary>
 /// 内嵌 tsnet 是用户态网络栈，系统无法直接访问 100.64.0.1。
@@ -60,7 +60,7 @@ public static class NetworkAliasService
                 "$loop = (Get-NetIPAddress -AddressFamily IPv4 -IPAddress '127.0.0.1' -ErrorAction Stop | Select-Object -First 1).InterfaceAlias",
                 "$existing = @(Get-NetIPAddress -AddressFamily IPv4 -IPAddress $ip -ErrorAction SilentlyContinue)",
                 enable
-                    ? "$ours = @($existing | Where-Object { $_.InterfaceAlias -eq $loop })\r\nif ($ours.Count -eq 0) {\r\n  if ($existing.Count -gt 0) { throw \"$ip is assigned to $($existing[0].InterfaceAlias)\" }\r\n  & netsh interface ipv4 add address name=\"$loop\" address=$ip mask=255.255.255.255 store=active | Out-Null\r\n  if ($LASTEXITCODE -ne 0) { throw \"netsh add failed $LASTEXITCODE\" }\r\n}"
+                    ? "$ours = @($existing | Where-Object { $_.InterfaceAlias -eq $loop })\r\nif ($ours.Count -gt 0) { exit 10 }\r\nif ($ours.Count -eq 0) {\r\n  if ($existing.Count -gt 0) { throw \"$ip is assigned to $($existing[0].InterfaceAlias)\" }\r\n  & netsh interface ipv4 add address name=\"$loop\" address=$ip mask=255.255.255.255 store=active | Out-Null\r\n  if ($LASTEXITCODE -ne 0) { throw \"netsh add failed $LASTEXITCODE\" }\r\n}"
                     : "$ours = @($existing | Where-Object { $_.InterfaceAlias -eq $loop })\r\nif ($ours.Count -gt 0) {\r\n  & netsh interface ipv4 delete address name=\"$loop\" address=$ip store=active | Out-Null\r\n  if ($LASTEXITCODE -ne 0) { throw \"netsh delete failed $LASTEXITCODE\" }\r\n}",
             });
             await File.WriteAllTextAsync(ps1, script, new UTF8Encoding(false));
@@ -79,13 +79,14 @@ public static class NetworkAliasService
                 };
                 process.Start();
                 await process.WaitForExitAsync();
+                if (enable && process.ExitCode == 10) return new NetworkAliasResult(true, "回环地址已存在。");
                 if (process.ExitCode != 0)
                     return new NetworkAliasResult(false, "回环地址助手退出码：" + process.ExitCode);
                 if (enable && !IsLoopbackAssigned(ip))
                     return new NetworkAliasResult(false, "回环地址添加尚未生效。");
                 if (!enable && IsLoopbackAssigned(ip))
                     return new NetworkAliasResult(false, "回环地址移除尚未生效。");
-                return new NetworkAliasResult(true, enable ? $"{ip} 已添加到回环接口。" : $"{ip} 已从回环接口移除。");
+                return new NetworkAliasResult(true, enable ? $"{ip} 已添加到回环接口。" : $"{ip} 已从回环接口移除。", Created: enable);
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
