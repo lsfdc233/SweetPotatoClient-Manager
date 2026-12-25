@@ -275,6 +275,8 @@ public sealed partial class OverviewPage : Page
 
     private async void Start(HomeServer? server, string? world = null)
     {
+        if (_quickFlyout?.IsOpen == true || _identityPending) SaveQuickIdentity();
+        if (_identityPending) { _quickFlyout?.ShowAt(GearButton); Warn("请先确认并保存游戏身份。"); return; }
         if (_memorySaveFailed) { _quickFlyout?.ShowAt(GearButton); Warn("请先确认并保存最大内存。"); return; }
         _leftPlay = server != null || world != null;
         _showCancel = false;

@@ -9,6 +9,7 @@ namespace SweetPotatoManager.Services;
 
 public sealed class PlayerAccount
 {
+    internal PlayerAccount Copy() => (PlayerAccount)MemberwiseClone();
     public string Mode { get; set; } = "offline";
     public string Name { get; set; } = "";
     public string Uuid { get; set; } = "";
@@ -115,6 +116,7 @@ public static class PlayerAccountService
         var json = JsonSerializer.Serialize(account, JsonOptions);
         var file = AccountFile;
         var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var backup = File.Exists(file) ? temp + ".previous" : null;
         try
         {
             File.WriteAllText(temp, json, new UTF8Encoding(false));
@@ -122,7 +124,8 @@ public static class PlayerAccountService
             {
                 try
                 {
-                    File.Move(temp, file, true);
+                    if (backup == null) File.Move(temp, file);
+                    else File.Replace(temp, file, backup);
                     break;
                 }
                 catch (IOException) when (attempt < 4)
@@ -135,10 +138,43 @@ public static class PlayerAccountService
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
         }
-        // 账号文件已原子替换，缓存应与下次启动读到的账号一致。
+        // account.json is authoritative. Retain its previous bytes until the YAML mirror commits.
+        try
+        {
+            if (ConfigStore.Current.GamePlayerName != account.Name)
+                ConfigStore.Update(config => config.GamePlayerName = account.Name);
+        }
+        catch (Exception saveError)
+        {
+            try
+            {
+                if (backup == null) File.Delete(file);
+                else File.Move(backup, file, true);
+            }
+            catch (Exception rollbackError)
+            {
+                _current = null;
+                throw new AggregateException("配置保存失败，账号回滚失败，请检查配置目录。", saveError, rollbackError);
+            }
+            throw;
+        }
         _current = account;
-        if (!string.IsNullOrWhiteSpace(account.Name) && ConfigStore.Current.GamePlayerName != account.Name)
-            ConfigStore.Update(config => config.GamePlayerName = account.Name);
+        if (backup != null)
+        {
+            try { File.Delete(backup); }
+            catch (Exception ex) { AppEnvironment.Log("清理账号临时备份失败：" + ex.Message); }
+        }
+    }
+
+    public static void RenameOffline(string name)
+    {
+        lock (Sync)
+        {
+            if (Current.Mode != "offline") throw new InvalidOperationException("在线账号请在启动设置中切换。");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_]{1,16}$"))
+                throw new ArgumentException("游戏身份需为 1 至 16 位字母、数字或下划线。");
+            if (Current.Name != name) SetOffline(name);
+        }
     }
 
     public static void SetOffline(string name)
@@ -155,7 +191,7 @@ public static class PlayerAccountService
     {
         lock (Sync)
         {
-            var account = Current;
+            var account = Current.Copy();
             account.Mode = "offline";
             account.Name = "";
             account.Uuid = "";
@@ -239,7 +275,7 @@ public static class PlayerAccountService
     {
         lock (Sync)
         {
-            var account = Current;
+            var account = Current.Copy();
             account.Mode = "thirdparty";
             account.Server = result.Server;
             account.ServerName = result.ServerName;
@@ -303,7 +339,7 @@ public static class PlayerAccountService
     {
         lock (Sync)
         {
-            var account = Current;
+            var account = Current.Copy();
             account.Mode = "microsoft";
             account.Name = result.Name;
             account.Uuid = result.Uuid;
@@ -481,7 +517,7 @@ public static class PlayerAccountService
             (token, tokenCt) => MicrosoftAccountService.RenameAsync(token, name, tokenCt), ct).ConfigureAwait(false);
         lock (Sync)
         {
-            var account = Current;
+            var account = Current.Copy();
             account.Name = updated;
             SaveCore(account);
         }

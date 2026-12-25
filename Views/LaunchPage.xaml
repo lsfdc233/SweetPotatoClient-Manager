@@ -101,8 +101,8 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <NumberBox x:Name="MemoryInput" Header="最大内存 (MB)" Minimum="512" Maximum="65536"
-                                   SmallChange="512" SpinButtonPlacementMode="Compact" ValueChanged="MemoryChanged"/>
+                        <TextBox x:Name="MemoryInput" Header="最大内存 (MB)" PlaceholderText="512 至 65536"
+                                 LostFocus="MemoryLostFocus" KeyDown="MemoryKeyDown"/>
                         <TextBox x:Name="JavaInput" Grid.Column="1" Header="Java 可执行文件" PlaceholderText="自动选择兼容的 Java"
                                  IsReadOnly="True" IsSpellCheckEnabled="False"/>
                         <StackPanel Grid.Column="2" VerticalAlignment="Bottom" Orientation="Horizontal" Spacing="6">
@@ -111,7 +111,7 @@
                         </StackPanel>
                     </Grid>
                     </ContentControl>
-                    <Expander Header="初始内存与游戏窗口" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <Expander Header="初始内存、游戏窗口与高级参数" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="12">
                             <StackPanel Orientation="Horizontal" Spacing="20">
                                 <NumberBox x:Name="InitialMemory" Width="200" Header="初始内存 (MB，0 为自动)"
@@ -123,6 +123,11 @@
                                 <NumberBox x:Name="GameWidth" Header="宽度 (px)" Width="120" Minimum="1" ValueChanged="AdvancedChanged"/>
                                 <NumberBox x:Name="GameHeight" Header="高度 (px)" Width="120" Minimum="1" ValueChanged="AdvancedChanged"/>
                             </StackPanel>
+                            <TextBox x:Name="ExtraJvmBox" Header="附加 JVM 选项（每行一项，请勿填写凭据）"
+                                     PlaceholderText="-Dfile.encoding=UTF-8" AcceptsReturn="True" MinHeight="76"
+                                     IsSpellCheckEnabled="False" LostFocus="JvmLostFocus"/>
+                            <HyperlinkButton Content="在 Windows 图形设置中为所选 Java 指定显卡偏好"
+                                             NavigateUri="ms-settings:display-advancedgraphics"/>
                         </StackPanel>
                     </Expander>
                     <TextBlock x:Name="JavaHint" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

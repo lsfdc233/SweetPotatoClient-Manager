@@ -2,8 +2,8 @@
 
 本目录是 **SweetPotatoClient-Manager**（WinUI 3 / C# 原生管理器）的当前技术文档、更新日志和开发规则。
 
-> 当前版本：`v0.3.4-03420`  
-> 代码基线：`main` + v0.3.4-03420（文档提交后 HEAD 会前进）
+> 当前版本：`v0.3.5-03520`
+> 代码基线：`main`，版本号以 `VERSION` 为准。
 > 最后整理：2026-12-18
 
 ## 1. 文档索引
@@ -49,7 +49,7 @@ SweetPotatoClient 的 Windows 原生管理器，负责：
 
 - 迁移到 `D:\lsfdc\Projects\SweetPotatoClient-Manager`
 - 侧栏简化为：首页 / 启动 / 安装 / 工具 / 关于
-- 启动页 WinUI 重新设计，只识别并启动配置目录中的 SweetPotatoClient，不扫描其他实例
+- 从首页启动，在游戏设置中维护实例，只识别并启动配置目录中的 SweetPotatoClient，不扫描其他实例
 - 客户端识别改为目录内 `SweetPotatoClient.json` / `.jar` 标识文件
 - 首次启动增加“开发人员模式”复选框，写入 `Config/config.yaml`
 - 安装页同时负责安装整合包、检查/更新当前客户端
@@ -102,13 +102,13 @@ Required components of the Windows App Runtime are missing
 ### 运行
 
 ```text
-dist\SweetPotatoClient-Manager\SweetPotatoClient-Manager.exe
+dist\SweetPotatoClient-Manager\SweetPotato Manager.exe
 ```
 
 或已安装后的：
 
 ```text
-C:\Program Files\神秘红薯管理器\SweetPotatoClient-Manager.exe
+C:\Program Files\神秘红薯管理器\SweetPotato Manager.exe
 ```
 
 ### 构建程序目录

@@ -21,6 +21,21 @@ internal static class HistoryTests
             }
             else File.WriteAllText(file, text);
         }
+        var heapRoot = Path.Combine(root, "heap-test");
+        var at = new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 25)));
+        Put("heap-test/logs/latest.log", "[2512月2026 12:00:01.000] [main/INFO] ModLauncher running:\n" +
+            "[2512月2026 12:00:02.000] [Render thread/INFO] Caught error loading resourcepacks\n" +
+            "java.util.concurrent.CompletionException: java.lang.OutOfMemoryError: Java heap space REDACTME\n" +
+            "Caused by: java.lang.OutOfMemoryError: Java heap space\n");
+        new LaunchRecord(at, End: at.AddMinutes(2), Code: -1).Write(heapRoot);
+        var heapStore = new UpdateStore(heapRoot);
+        check(RunHistory.Scan(heapStore, default).Runs.Single().Failure?.Code == "java-memory" &&
+            !File.ReadAllText(heapStore.Resolve(".sweetpotato/updates/run-index-v1.json", true)).Contains("REDACTME"),
+            "heap exhaustion before a crash banner explains nonzero exit without retaining payload");
+        File.AppendAllText(Path.Combine(heapRoot, "logs/latest.log"), "[2512月2026 12:01:58.000] [Render thread/INFO] Stopping!\n");
+        new LaunchRecord(at, End: at.AddMinutes(2), Code: 0).Write(heapRoot);
+        check(RunHistory.Scan(heapStore, default).Runs.Single().Failure == null,
+            "recovered resource reload does not force a crash classification");
         Put("version.txt", revision);
         const string mod = "mods/Casino-1.1.5.jar";
         Put(mod, "first");

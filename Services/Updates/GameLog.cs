@@ -191,6 +191,18 @@ internal static class GameLog
                 run.Crash = run.Early = true;
                 Add(run, line);
             }
+            // A resource reload can exhaust the heap before any crash banner. Keep the
+            // exception type, not the payload. A later clean exit can still be successful.
+            if (!report && line.Contains("java.lang.OutOfMemoryError", StringComparison.Ordinal) &&
+                (line.StartsWith("Caused by:", StringComparison.Ordinal) ||
+                 line.StartsWith("java.", StringComparison.Ordinal) ||
+                 line.StartsWith("Exception in thread ", StringComparison.Ordinal)))
+            {
+                const string oom = "java.lang.OutOfMemoryError";
+                if (run.Clues.Count >= 14 && !run.Clues.Contains(oom)) run.Clues.RemoveAt(13);
+                Add(run, oom);
+                continue;
+            }
             if (report && lineNumber <= 160 || run.Crash)
             {
                 if (line.StartsWith("Description:") || line.StartsWith("Caused by:") ||

@@ -4,7 +4,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 
 **不使用 Git 可执行文件，不依赖 Java，不使用 WebUI、Gradle 或自解压启动器。**
 
-> **[v0.3.2-03244](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/tag/v0.3.2-03244)** · 下载 Windows x64 便携 ZIP 或安装包；安装包输出为 `神秘红薯管理器 v0.3.2-03244.exe`。
+> [下载已发布版本](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases) · 源码版本以 [VERSION](VERSION) 为准。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
@@ -22,12 +22,11 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 | 首页 | 每日欢迎、启动游戏、最近 30 天的记录和可编辑磁贴 |
 | 更新和下载 | 核对差异、选择新增与禁用、预览并确认恢复 |
 | 历史与恢复 | 查看运行记录与 Mod 组合、创建配置备份、定位历史版本 |
-| 启动 | 只启动配置目录中的 SweetPotatoClient，不扫描其他 Minecraft 实例 |
-| 安装 | 安装整合包，选择现有实例，进入「更新和下载」 |
+| 游戏设置 | 管理账号、内存、Java 和高级参数，通过「安装与修复」维护实例 |
 | 工具 | 客户端代理（系统 Tailscale / 内嵌轻量 tsnet）、开发人员模式、PCL 配置、日志 |
 | 关于 | 版本、主/备仓库、贡献者、更新检查 |
 
-启动页是 WinUI 重新设计，不复用 PCL-CE 的 Avalonia 顶栏；只复用 Minecraft 启动参数逻辑。
+从首页启动前会保存快捷设置。离线名称、内存或高级参数校验失败时，请按提示修正后重试。
 
 ## 首页和服务器列表
 
@@ -76,7 +75,7 @@ SweetPotatoClient.json
 
 标识文件所在的目录，不通过 `mods/`、`options.txt` 等特征猜测，也不会把 `versions/` 下的其他实例当成 SweetPotatoClient。
 
-启动页只启动配置目录中的这一个客户端。
+首页只启动配置目录中的这一个客户端。
 
 ## 安装和按需更新
 
@@ -145,14 +144,14 @@ GitHub 主仓库
 
 ## 构建开发版
 
-在 Windows 上安装 .NET 10 SDK，切换到 `review/incremental-update` 分支后，在项目根目录运行以下命令。
+在 Windows 上安装 .NET 10 SDK，切换到 `main` 分支后，在项目根目录运行以下命令。
 
 ```powershell
-dotnet build SweetPotatoClient-Manager.csproj -c Release -p:Platform=x64 -r win-x64 -o bin/Preview
-dotnet run --project Tests/Updates.Tests.csproj
+dotnet build SweetPotatoClient-Manager.csproj -c Release -p:Platform=x64 -r win-x64
+dotnet run --project Tests/Updates.Tests.csproj -c Release
 ```
 
-运行 `bin/Preview/SweetPotatoClient-Manager.exe` 即可试用。测试使用临时实例和模拟下载源。
+运行 `bin/Release/net10.0-windows10.0.19041.0/win-x64/SweetPotato Manager.exe` 即可试用。测试使用临时实例和模拟下载源，窗口测试需要可用的 Windows 桌面。向 `main` 提交或发起 PR 时，CI 先运行回归，再检查未签名便携 ZIP 的程序、代理组件、许可和隐私文件，并生成 SHA-256。此流程不会创建 Release。
 
 ## 打包正式安装程序
 
@@ -173,7 +172,7 @@ dotnet run --project Tests/Updates.Tests.csproj
 输出示例：
 
 ```text
-神秘红薯管理器 v0.3.2-03244.exe
+神秘红薯管理器 <VERSION>.exe
 ```
 
 安装包文件名由版本号动态生成。

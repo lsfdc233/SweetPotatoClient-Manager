@@ -7,7 +7,7 @@ public sealed partial class ManagerContext
     // 手动操作与自动申请/回收串行。持锁期间允许用户取消启动，不允许旧申请覆盖新的手动连接。
     private readonly SemaphoreSlim _proxyGate = new(1, 1);
     private sealed record ProxyLease(int Session, EmbeddedScaleAttempt? Embedded, string? Alias,
-        string? Control, string? Address, bool PreviousEnabled);
+        string? Control, string? Address, bool PreviousEnabled, string NodeId = "");
     private ProxyLease? _launchProxy;
     internal bool OwnsLaunchProxy => _launchProxy != null;
     internal string? ManualProxyAlias { get; set; }
@@ -79,7 +79,7 @@ public sealed partial class ManagerContext
             }
             AppendSessionLog("网络代理：正在通过系统 Tailscale 登录 Headscale…");
             var ready = false;
-            var login = Tailscale.StartLogin(control);
+            using var login = Tailscale.StartLogin(control);
             try
             {
                 var authId = await login.WaitForAuthIdAsync(TimeSpan.FromSeconds(40), ct);
@@ -102,20 +102,24 @@ public sealed partial class ManagerContext
                 ct.ThrowIfCancellationRequested();
                 if (session != _sessionId || !ReferenceEquals(previous, EmbeddedProxy)) return false;
                 ConfigStore.Update(c => c.ProxyEnabled = true);
-                _launchProxy = new(session, null, null, control, status.FirstAddress, wasEnabled);
+                _launchProxy = new(session, null, null, control, status.FirstAddress, wasEnabled, status.NodeId);
                 ready = true;
                 AppendSessionLog("网络代理：已自动建立系统连接，退出时将释放");
                 return true;
             }
             finally
             {
-                var completedLogin = login.Succeeded;
-                login.Dispose();
                 if (!ready && session == _sessionId && ReferenceEquals(previous, EmbeddedProxy))
                 {
-                    if (!status.Connected && completedLogin)
+                    var succeeded = await login.StopAndCheckSuccessAsync();
+                    // The daemon can report Running slightly after a successful CLI exit.
+                    for (int poll = 0; succeeded && !status.Connected && poll < 5; poll++)
+                    {
+                        if (poll > 0) await Task.Delay(250);
                         status = await Tailscale.GetStatusAsync(CancellationToken.None);
-                    if (status.Connected) await DisconnectOwnedSystemAsync(control, status.FirstAddress);
+                    }
+                    if (status.Connected && session == _sessionId && ReferenceEquals(previous, EmbeddedProxy))
+                        await DisconnectOwnedSystemAsync(control, status.FirstAddress, status.NodeId);
                     else AppendSessionLog("已停止系统登录请求，未确认连接归属，保留系统客户端状态。");
                 }
             }
@@ -169,17 +173,18 @@ public sealed partial class ManagerContext
         if (!result.Applied) AppendSessionLog("回环地址清理失败：" + result.Message);
     }
 
-    private async Task DisconnectOwnedSystemAsync(string control, string address)
+    private async Task DisconnectOwnedSystemAsync(string control, string address, string nodeId)
     {
         var current = await Tailscale.GetStatusAsync(CancellationToken.None);
         if (current.Connected && TailscaleService.IsSameLoginServer(current.ControlUrl, control) &&
-            address.Length > 0 && address == current.FirstAddress)
+            address.Length > 0 && address == current.FirstAddress && current.NodeId == nodeId)
             await Tailscale.DisconnectAsync();
     }
 
-    internal async Task ReleaseAutoProxyAsync()
+    internal Task ReleaseAutoProxyAsync() => ReleaseAutoProxyAsync(_sessionId);
+
+    private async Task ReleaseAutoProxyAsync(int session)
     {
-        var session = _sessionId;
         await _proxyGate.WaitAsync();
         try
         {
@@ -192,7 +197,7 @@ public sealed partial class ManagerContext
                 owned.Embedded.Dispose();
                 if (owned.Alias != null) await RemoveAliasAsync(owned.Alias);
             }
-            else if (owned.Control != null && owned.Address != null) await DisconnectOwnedSystemAsync(owned.Control, owned.Address);
+            else if (owned.Control != null && owned.Address != null) await DisconnectOwnedSystemAsync(owned.Control, owned.Address, owned.NodeId);
             ConfigStore.Update(c => c.ProxyEnabled = owned.PreviousEnabled);
             AppendSessionLog("网络代理：已释放本次自动连接");
         }

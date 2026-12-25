@@ -376,6 +376,7 @@ public static class LaunchPlanning
         memoryMb = Math.Clamp(memoryMb, 512, 65536);
         if (options?.Validate(memoryMb) is { } optionError)
             issues.Add(LaunchIssueKinds.ArgumentUnresolved, optionError, null);
+        else if (options != null) args.AddRange(options.ExtraArguments);
         var initialMemory = options is { InitialMemoryMb: > 0 } ? options.InitialMemoryMb : Math.Max(512, memoryMb / 4);
         args.Add($"-Xmx{memoryMb}m");
         args.Add($"-Xms{initialMemory}m");
@@ -391,7 +392,7 @@ public static class LaunchPlanning
             var key = option.Split('=', 2)[0];
             var replace = key switch
             {
-                "--quickPlayMultiplayer" or "--quickPlaySingleplayer" or "--quickPlayRealms" => true,
+                "--quickPlayMultiplayer" or "--quickPlaySingleplayer" or "--quickPlayRealms" or "--server" or "--port" => true,
                 "--width" or "--height" => options?.OverrideSize == true,
                 "--fullscreen" => options?.Fullscreen == true,
                 _ => false
@@ -655,7 +656,7 @@ public static class LaunchPlanning
 
     private static readonly HashSet<string> SecretOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--accessToken", "--session", "--clientToken", "--password", "--token", "--auth", "--secret"
+        "--accessToken", "--session", "--clientToken", "--password", "--token", "--auth", "--secret", "--cookie", "--authorization", "--refreshToken", "--apiKey"
     };
 
     private static bool SecretKey(string key)
@@ -668,6 +669,9 @@ public static class LaunchPlanning
                name.Contains("passwd", StringComparison.OrdinalIgnoreCase) ||
                name.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
                name.Contains("session", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("cookie", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("apiKey", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("api_key", StringComparison.OrdinalIgnoreCase) ||
                name.Contains("authorization", StringComparison.OrdinalIgnoreCase);
     }
 

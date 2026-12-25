@@ -4,9 +4,24 @@ using System.Text.Json.Serialization;
 namespace SweetPotatoManager.Services.Diagnostics;
 
 /// <summary>单次启动的高级选项。零初始内存表示自动分配，未指定尺寸时沿用游戏默认值。</summary>
-public sealed record LaunchOptions(int InitialMemoryMb, bool OverrideSize, int Width, int Height, bool Fullscreen)
+public sealed record LaunchOptions(int InitialMemoryMb, bool OverrideSize, int Width, int Height, bool Fullscreen, string ExtraJvm = "")
 {
+    public IEnumerable<string> ExtraArguments => ExtraJvm.Split(['\r', '\n'],
+        StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    // One argument per line. Keep the main class, agent and memory under launcher control.
+    private static bool Supported(string arg) =>
+        (arg.StartsWith("-D", StringComparison.Ordinal) && arg.Length > 2 ||
+         arg.StartsWith("-XX:", StringComparison.Ordinal) && arg.Length > 4 ||
+         arg.StartsWith("-Xss", StringComparison.Ordinal) ||
+         arg.StartsWith("--add-opens=", StringComparison.Ordinal) ||
+         arg.StartsWith("--add-exports=", StringComparison.Ordinal)) &&
+        !arg.StartsWith("-XX:MaxHeapSize=", StringComparison.OrdinalIgnoreCase) &&
+        !arg.StartsWith("-XX:InitialHeapSize=", StringComparison.OrdinalIgnoreCase) &&
+        !arg.Contains('\0') && SessionLogFilter.Clean(arg).Length > 0;
+
     public string? Validate(int maximum) =>
+        ExtraArguments.Any(a => !Supported(a)) ? "附加参数每行一项，仅支持非敏感的 -D、-XX:、-Xss、--add-opens= 和 --add-exports= 选项。堆大小请使用内存设置。" :
         InitialMemoryMb < 0 || InitialMemoryMb > maximum ? "初始内存不能高于最大内存，填 0 使用自动分配。" :
         OverrideSize && (Width <= 0 || Height <= 0) ? "游戏窗口宽度和高度必须为正整数。" : null;
 }

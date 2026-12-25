@@ -4,8 +4,8 @@
 
 历史时间线由 `UpdateEngine.Timeline` 读取当前实例，先归并运行与操作，再由 `HistoryTimeline.Filter` 筛选。组合按内容与受管基线复用，操作保留独立时间和来源。写入后核验结果随事务日志保存，`installed.json` 仍是提交标记。中断后可重放历史记录发布，浏览时间线不会自行执行恢复。
 
-> 适用：SweetPotatoClient-Manager `v0.3.4-03420`
-> 代码基线：`main` + v0.3.4-03420；文档提交后 HEAD 会前进
+> 适用：SweetPotatoClient-Manager `v0.3.5-03520`
+> 代码基线：`main`，版本号以 `VERSION` 为准。
 > 旧版（≤ `v0.0.7-00731`）请看 [old-version/technical.md](old-version/technical.md)，不要混用。
 
 ## 1. 总体架构
@@ -35,7 +35,8 @@ MainWindow
    │  ├─ RepositoryService      Forgejo API（预览/兼容）
    │  ├─ PclService
    │  └─ OptionsBackupService
-   ├─ ReleaseService ────────── GitHub / gh-proxy / Forgejo\n   ├─ MinecraftLauncher ─────── version JSON / Java 启动
+   ├─ ReleaseService ────────── GitHub / gh-proxy / Forgejo
+   ├─ MinecraftLauncher ─────── version JSON / Java 启动
    ├─ PlayerService ─────────── Mojang API
    ├─ NotificationService ───── Windows App SDK
    ├─ ConfigStore ───────────── config.yaml
@@ -69,7 +70,7 @@ version.txt
 | .NET | `SelfContained=true` |
 | Windows App SDK | 1.8，`WindowsAppSDKSelfContained=true` |
 | 打包类型 | `WindowsPackageType=None` |
-| 主要包 | WindowsAppSDK 1.8、YamlDotNet 18.1.1、SharpZipLib 1.4.2、System.Drawing.Common 10.0.15 |
+| 主要包 | WindowsAppSDK 1.8、YamlDotNet 18.1.2、SharpZipLib 1.4.2、System.Drawing.Common 10.0.15 |
 | Git 协议 | smart HTTP protocol v2，只实现 fetch |
 | 发布目录 | `dist\SweetPotatoClient-Manager` |
 | 安装包 | `神秘红薯管理器 v0.2.5-02500.exe`（动态版本） |
@@ -764,5 +765,7 @@ dist：约 115.98 MB / 238 文件
 6. Manager 自更新读取 GitHub 主 Release、gh-proxy 和 Forgejo 备用 Release；当前 v0.2.5-02500 已上传目录 zip。
 7. 自签名证书其他机器可能显示未知发布者。
 8. 客户端仓库约 2.3 GB，首次安装/恢复耗时取决于网络。
-9. 启动页只实现版本 JSON 参数、离线玩家与 Java 启动；未实现 Microsoft/第三方登录、PCL 高级资源管理。\n9.1 客户端识别只认 `SweetPotatoClient.json`/`.jar`，不识别其他 Minecraft 实例。\n9.2 开发人员模式目前只写入配置，具体调试入口后续扩展。
-10. `v0.2.2-02201` 及更早的 framework-dependent 安装包仍依赖 Windows App Runtime；应使用 `v0.2.2-02202` 及以后。
+9. 首页支持离线、Microsoft 和第三方账号。启动前保存待提交的快捷设置，游戏设置页会重新校验高级 JVM 参数。保存失败会阻止本次启动。
+10. 客户端识别只认 `SweetPotatoClient.json`/`.jar`，不识别其他 Minecraft 实例。
+11. 配置写入成功后再替换内存快照。账号写入后若配套配置写入失败，尝试恢复账号文件。两个文件之间没有跨进程崩溃事务保障。
+12. `v0.2.2-02201` 及更早的 framework-dependent 安装包仍依赖 Windows App Runtime；应使用 `v0.2.2-02202` 及以后。

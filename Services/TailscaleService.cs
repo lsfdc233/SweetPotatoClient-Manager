@@ -14,6 +14,7 @@ public sealed class TailscaleStatus
     public string BackendState { get; init; } = "";
     public string AuthUrl { get; init; } = "";
     public string ControlUrl { get; init; } = "";
+    public string NodeId { get; init; } = "";
     public string HostName { get; init; } = "";
     public string Error { get; init; } = "";
     public IReadOnlyList<string> Addresses { get; init; } = Array.Empty<string>();
@@ -111,6 +112,7 @@ public sealed class TailscaleService
                 AuthUrl = Text("AuthURL"),
                 ControlUrl = control,
                 HostName = host,
+                NodeId = self.ValueKind == JsonValueKind.Object && self.TryGetProperty("ID", out var id) ? id.ToString() : "",
                 Addresses = addresses,
             };
         }
@@ -209,7 +211,18 @@ public sealed class TailscaleLoginAttempt : IDisposable
         }, TaskScheduler.Default);
     }
 
-    internal bool Succeeded => _process.HasExited && _process.ExitCode == 0;
+    // Observe the final exit code *after* stopping the login command. A login can
+    // complete between cancellation and Kill; a killed command is not proof of ownership.
+    internal async Task<bool> StopAndCheckSuccessAsync()
+    {
+        if (!_process.HasExited)
+        {
+            try { _process.Kill(true); }
+            catch (InvalidOperationException) when (_process.HasExited) { }
+        }
+        await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        return _process.ExitCode == 0;
+    }
 
     public bool HasExited
     {

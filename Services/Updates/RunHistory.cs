@@ -42,7 +42,8 @@ public sealed record LaunchRecord(DateTimeOffset Start, string? StateKey = null,
 
 public static class RunHistory
 {
-    private sealed record Indexed(long Size, long Modified, RunEvidence[] Runs);
+    private sealed record Indexed(long Size, long Modified, RunEvidence[] Runs, int Revision);
+    private const int ParserRevision = 2;
     private static IEnumerable<string> Sources(UpdateStore store)
     {
         foreach (var path in store.Enumerate("logs", false))
@@ -74,9 +75,9 @@ public static class RunHistory
                 var file = new FileInfo(store.Resolve(path));
                 var size = file.Length;
                 var stamp = file.LastWriteTimeUtc.Ticks;
-                if (!previous.TryGetValue(path, out var entry) || entry.Size != size || entry.Modified != stamp)
+                if (!previous.TryGetValue(path, out var entry) || entry.Revision != ParserRevision || entry.Size != size || entry.Modified != stamp)
                 {
-                    entry = new(size, stamp, GameLog.Read(file, path, ct));
+                    entry = new(size, stamp, GameLog.Read(file, path, ct), ParserRevision);
                     parsed++;
                 }
                 next.Add(path, entry);

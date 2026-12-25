@@ -12,6 +12,9 @@ internal static partial class DiagnosticsTests
         foreach (var arg in new[] { "-Xmx4096m", "-Xms16G", "-Xmx2G", "--add-opens", "a/b=c", "--add-opens", "x/y=z" })
             jvm.Add(arg);
         var game = json["arguments"]!["game"]!.AsArray();
+        game.Add("--server");
+        game.Add("legacy.invalid");
+        game.Add("--port=25565");
         game.Add("--quickPlayMultiplayer");
         game.Add("old.invalid");
         game.Add("--quickPlaySingleplayer=old");
@@ -33,6 +36,12 @@ internal static partial class DiagnosticsTests
         File.WriteAllText(sample.JsonPath, json.ToJsonString());
         LaunchPlan Advanced(int initial) => LaunchPlanning.Build(sample.Env, LaunchAccount.Offline("Tester"),
             8192, null, null, "test", options: new(initial, true, 1600, 900, true));
+        LaunchPlan WithJvm(string value) => LaunchPlanning.Build(sample.Env, LaunchAccount.Offline("Tester"),
+            8192, null, null, "test", options: new(0, false, 0, 0, false, value));
+        check(WithJvm("-Ddemo=two words\r\n-XX:+UseG1GC").StartInfo!.ArgumentList.Contains("-Ddemo=two words"),
+            "JVM options preserve spaces inside a single argument");
+        foreach (var bad in new[] { "-Xmx1G", "-XX:MaxHeapSize=4G", "-DapiKey=PRIVATE", "other.Main" })
+            check(WithJvm(bad).StartInfo == null, "reject conflicting, sensitive or positional JVM argument");
         var custom = Advanced(3072).StartInfo!.ArgumentList;
         check(custom.Contains("-Xms3072m") && custom.Count(x => x == "--fullscreen") == 1 &&
             custom[custom.IndexOf("--width") + 1] == "1600" && custom[custom.IndexOf("--height") + 1] == "900" &&
@@ -41,7 +50,7 @@ internal static partial class DiagnosticsTests
         var args = Plan().StartInfo!.ArgumentList;
         check(args.Where(x => x.StartsWith("-Xm")).SequenceEqual(["-Xmx8192m", "-Xms2048m"]) &&
             args.Count(x => x == "--add-opens") == 2, "heap override is unique and preserves repeated module options");
-        check(!args.Any(x => x.StartsWith("--quickPlay") || x == "old.invalid") &&
+        check(!args.Any(x => x.StartsWith("--quickPlay") || x is "old.invalid" or "legacy.invalid" or "--server" or "--port=25565") &&
             args[args.IndexOf("--gameDir") + 1] == sample.VersionDir, "ordinary launch drops inherited targets and retains paths with spaces");
         var direct = Plan("test.invalid:25565").StartInfo!.ArgumentList;
         check(direct.Count(x => x.StartsWith("--quickPlay")) == 1 &&

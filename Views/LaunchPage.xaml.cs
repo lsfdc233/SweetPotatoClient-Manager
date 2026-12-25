@@ -30,7 +30,16 @@ public sealed partial class LaunchPage : Page
         LaunchInfo.IsOpen = true;
     }
 
-    private void MemoryChanged(NumberBox sender, NumberBoxValueChangedEventArgs e)
+    private void JvmLostFocus(object sender, RoutedEventArgs e) => SaveAdvanced();
+
+    private void MemoryKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Enter) return;
+        e.Handled = true;
+        MemoryLostFocus(sender, e);
+    }
+
+    private void MemoryLostFocus(object sender, RoutedEventArgs e)
     {
         if (!_readingRuntime && IsLoaded && !_context.SessionActive) CommitMemory();
     }
@@ -39,7 +48,7 @@ public sealed partial class LaunchPage : Page
     {
         try
         {
-            ConfigStore.SetLaunchMemory(MemoryInput.Value);
+            ConfigStore.SetLaunchMemory(ConfigStore.ParseLaunchMemory(MemoryInput.Text));
             MemoryText.Text = $"内存：{ConfigStore.Current.MemoryMb} MB";
             return true;
         }
@@ -53,41 +62,39 @@ public sealed partial class LaunchPage : Page
     private void AdvancedChanged(NumberBox sender, NumberBoxValueChangedEventArgs e) => SaveAdvanced();
     private void AdvancedToggled(object sender, RoutedEventArgs e) => SaveAdvanced();
 
-    private void SaveAdvanced()
+    private bool SaveAdvanced()
     {
-        if (_readingRuntime || !IsLoaded || _context.SessionActive) return;
+        if (_readingRuntime || !IsLoaded || _context.SessionActive) return false;
         var old = ConfigStore.Current.LaunchOptions();
         try
         {
             static int Integer(double value) => double.IsFinite(value) && value == Math.Truncate(value)
                 ? checked((int)value) : throw new ArgumentException("请输入整数。");
             ConfigStore.SetLaunchOptions(new(Integer(InitialMemory.Value), OverrideSize.IsOn,
-                Integer(GameWidth.Value), Integer(GameHeight.Value), Fullscreen.IsOn));
+                Integer(GameWidth.Value), Integer(GameHeight.Value), Fullscreen.IsOn, ExtraJvmBox.Text));
             GameWidth.IsEnabled = GameHeight.IsEnabled = OverrideSize.IsOn;
-            if (old == ConfigStore.Current.LaunchOptions()) return;
+            if (old == ConfigStore.Current.LaunchOptions()) return true;
             LaunchInfo.Severity = InfoBarSeverity.Success;
             LaunchInfo.Message = "已保存，将在下次启动游戏时生效。";
             LaunchInfo.IsOpen = true;
+            return true;
         }
         catch (Exception ex)
         {
-            RefreshPage();
-            RuntimeError("高级设置未保存，已恢复上次有效值。" + ex.Message);
+            RuntimeError("高级设置未保存，请修正输入或刷新以恢复上次有效值。" + ex.Message);
+            return false;
         }
     }
 
     private void RuntimeToggled(object sender, RoutedEventArgs e)
     {
         if (_readingRuntime || !IsLoaded || (_context.SessionActive && !ReferenceEquals(sender, MinimizeOnStart))) return;
-        var config = ConfigStore.Current;
-        var old = (config.ProxyOnGameLaunch, config.MinimizeOnLaunch);
         try
         {
             ConfigStore.Update(c => { c.ProxyOnGameLaunch = ProxyOnStart.IsOn; c.MinimizeOnLaunch = MinimizeOnStart.IsOn; });
         }
         catch (Exception ex)
         {
-            (config.ProxyOnGameLaunch, config.MinimizeOnLaunch) = old;
             RefreshPage();
             RuntimeError("启动选项未保存：" + ex.Message);
         }
@@ -117,9 +124,8 @@ public sealed partial class LaunchPage : Page
     private void SetJava(string path)
     {
         if (_context.SessionActive) return;
-        var old = ConfigStore.Current.GameJavaPath;
         try { ConfigStore.Update(c => c.GameJavaPath = path); }
-        catch (Exception ex) { ConfigStore.Current.GameJavaPath = old; RuntimeError(ex.Message); return; }
+        catch (Exception ex) { RuntimeError(ex.Message); return; }
         RefreshPage();
     }
 
@@ -185,7 +191,8 @@ public sealed partial class LaunchPage : Page
         _readingRuntime = true;
         try
         {
-            MemoryInput.Value = config.MemoryMb;
+            MemoryInput.Text = config.MemoryMb.ToString();
+            ExtraJvmBox.Text = config.ExtraJvm ?? "";
             InitialMemory.Value = config.InitialMemoryMb;
             OverrideSize.IsOn = config.OverrideGameSize;
             GameWidth.Value = config.GameWidth;
@@ -229,7 +236,7 @@ public sealed partial class LaunchPage : Page
             LaunchInfo.IsOpen = true;
             return;
         }
-        if (!CommitMemory()) return;
+        if (!CommitMemory() || !SaveAdvanced()) return;
         LogBox.Text = "";
         LaunchInfo.Severity = InfoBarSeverity.Informational;
         LaunchInfo.Message = "正在准备启动…";
@@ -253,6 +260,7 @@ public sealed partial class LaunchPage : Page
         var locked = _context.SessionActive;
         IdentityOptions.IsEnabled = RuntimeOptions.IsEnabled = InstallAction.IsEnabled =
             ProxyOnStart.IsEnabled = !locked;
+        ExtraJvmBox.IsReadOnly = locked;
         InitialMemory.IsEnabled = OverrideSize.IsEnabled = Fullscreen.IsEnabled = !locked;
         GameWidth.IsEnabled = GameHeight.IsEnabled = !locked && OverrideSize.IsOn;
         SessionLock.IsOpen = locked;
