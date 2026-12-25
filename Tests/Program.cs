@@ -77,6 +77,7 @@ try
         }
         return;
     }
+    ConfigDraftTests.Run(Path.Combine(root, "settings"), Check);
     DiagnosticsTests.Run(Path.Combine(root, "diagnostics-tests"), Check);
     HomeTests.Run(Path.Combine(root,"home-tests"),Check);
     HistoryTests.Run(Path.Combine(root,"history-tests"), Check);

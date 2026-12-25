@@ -5,6 +5,7 @@ namespace SweetPotatoManager.Services;
 public enum GameContentOptionEditor
 {
     Toggle,
+    Volume,
     Number,
     Choice,
     Text,
@@ -51,7 +52,7 @@ public static class GameContentOptions
 {
     private static readonly GameContentOptionDefinition[] WindowOptions =
     [
-        new("fullscreen", "全屏模式", "以全屏方式启动，而不是窗口模式。", GameContentOptionEditor.Toggle),
+        new("fullscreen", "全屏模式", "游戏自身的全屏偏好。若启动设置请求全屏，启动时还会传入全屏参数。", GameContentOptionEditor.Toggle),
         new("overrideWidth", "全屏宽度", "全屏覆盖分辨率的宽度；0 表示使用显示器当前分辨率。", GameContentOptionEditor.Number, Integer: true, Min: 0, Max: 7680),
         new("overrideHeight", "全屏高度", "全屏覆盖分辨率的高度；0 表示使用显示器当前分辨率。", GameContentOptionEditor.Number, Integer: true, Min: 0, Max: 4320),
         new("graphicsMode", "图像品质", "0 = 流畅，1 = 高品质，2 = 极佳。", GameContentOptionEditor.Choice,
@@ -148,7 +149,10 @@ public static class GameContentOptions
     ];
 
     private static GameContentOptionDefinition Volume(string key, string label) =>
-        new(key, label, "0.0（静音）至 1.0（最大）。", GameContentOptionEditor.Number, Min: 0, Max: 1);
+        new(key, label, "0% 为静音，100% 为最大音量。", GameContentOptionEditor.Volume, Min: 0, Max: 1);
+
+    internal static bool IsVolume(string key) =>
+        ByKey.TryGetValue(key, out var definition) && definition.Editor == GameContentOptionEditor.Volume;
 
     /// <summary>读取 options.txt 并只保留当前文件里存在、可编辑且类型匹配的常用字段。</summary>
     public static GameContentOptionsWorkspace Load(string optionsPath)
@@ -176,6 +180,12 @@ public static class GameContentOptions
             Size = info.Length,
         };
         var document = ConfigDocumentLoader.Load(entry, new ConfigOwnerInfo(), new ConfigLanguageCatalog());
+        return ForDocument(document);
+    }
+
+    // 常用视图与全部字段使用相同的字段对象和原始哈希。
+    public static GameContentOptionsWorkspace ForDocument(ConfigDocument document)
+    {
         if (document.ReadOnlyReason != null)
         {
             return new GameContentOptionsWorkspace
@@ -217,12 +227,30 @@ public static class GameContentOptions
         };
     }
 
+    private static readonly Dictionary<string, GameContentOptionDefinition> ByKey =
+        Catalog.SelectMany(group => group.Options).ToDictionary(option => option.Key, StringComparer.Ordinal);
+
+    public static GameContentOptionDefinition? Definition(ConfigField field) =>
+        ByKey.TryGetValue(field.Key, out var definition) && Matches(definition, field) ? definition : null;
+
+    internal static void Describe(ConfigDocument document)
+    {
+        if (document.Format != ConfigFileFormat.Options) return;
+        foreach (var field in document.Fields)
+        {
+            if (Definition(field) is not { } definition) continue;
+            field.DisplayName = definition.Label;
+            field.Description = definition.Description;
+        }
+    }
+
     private static bool Matches(GameContentOptionDefinition definition, ConfigField field)
     {
         return definition.Editor switch
         {
             GameContentOptionEditor.Toggle => field.Kind == ConfigValueKind.Boolean,
             GameContentOptionEditor.Choice => field.Kind == ConfigValueKind.Integer && definition.Choices is { Count: > 0 },
+            GameContentOptionEditor.Volume => field.Kind == ConfigValueKind.Float,
             GameContentOptionEditor.Number => definition.Integer
                 ? field.Kind == ConfigValueKind.Integer
                 : field.Kind is ConfigValueKind.Float or ConfigValueKind.Integer,
@@ -251,6 +279,7 @@ public static class GameContentOptions
                 normalized = value;
                 return true;
             }
+            case GameContentOptionEditor.Volume:
             case GameContentOptionEditor.Number:
             {
                 var text = raw.Trim();

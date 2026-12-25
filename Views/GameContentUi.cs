@@ -77,27 +77,4 @@ internal static class GameContentUi
             return false;
         }
     }
-
-    /// <summary>
-    /// 通过设置页的显式入口跳转，避免依赖 Pivot 序号与加载延迟。
-    /// </summary>
-    public static Task<bool> OpenConfigEditorAsync(FrameworkElement page, string? searchText = null)
-    {
-        var settings = FindAncestor<GameSettingsPage>(page);
-        if (settings == null) return Task.FromResult(false);
-        settings.OpenEditor(searchText);
-        return Task.FromResult(true);
-    }
-
-    private static T? FindAncestor<T>(DependencyObject? start) where T : DependencyObject
-    {
-        var current = start;
-        var guard = 0;
-        while (current != null && guard++ < 80)
-        {
-            if (current is T match && !ReferenceEquals(current, start)) return match;
-            current = VisualTreeHelper.GetParent(current);
-        }
-        return null;
-    }
 }

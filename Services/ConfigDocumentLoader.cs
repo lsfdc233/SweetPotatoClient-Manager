@@ -51,7 +51,11 @@ public static class ConfigDocumentLoader
         if (doc.ReadOnlyReason == null)
         {
             ParseText(doc);
-            if (!doc.ParseFailed) ConfigLanguageResolver.Apply(doc, owner, catalog);
+            if (!doc.ParseFailed)
+            {
+                ConfigLanguageResolver.Apply(doc, owner, catalog);
+                GameContentOptions.Describe(doc);
+            }
         }
         if (doc.ReadOnlyReason == null && doc.EditableFieldCount == 0)
             doc.ReadOnlyReason = "没有可编辑字段，仅只读预览。";

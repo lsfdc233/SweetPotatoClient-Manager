@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
             return choice == ContentDialogResult.Primary;
         };
         AppWindow.Closing += OnManagerClosing;
+        _context.BeforeClientChange = () => _settingsPage?.ResolveDraftsAsync(RootGrid.XamlRoot, "切换客户端", refreshOnDiscard: true) ?? Task.FromResult(true);
         _context.AskProxyFailureAsync = async () =>
         {
             var dialog = new ContentDialog
@@ -67,21 +68,42 @@ public sealed partial class MainWindow : Window
         ResizeAndCenter(1280, 820);
         ApplyBackdrop();
         ConfigureCaption();
+        InputFocus.Attach(RootGrid, ContentFrame);
 
         RootGrid.SizeChanged += (_, e) =>
         {
             if (_currentTag == "home" && (e.NewSize.Width < 1200) != (e.PreviousSize.Width < 1200))
                 HomePane();
+            if (_currentTag is "settings" or "content") SetSettingsPane();
         };
         RootGrid.Loaded += MainWindow_Loaded;
     }
 
     private bool _closePrompt;
     private bool _exitConfirmed;
+    private GameSettingsPage? _settingsPage;
 
     private async void OnManagerClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_exitConfirmed || !_context.SessionActive) return;
+        if (_exitConfirmed) return;
+        if (_settingsPage is { HasPendingChanges: true } settings && !_context.SessionActive)
+        {
+            args.Cancel = true;
+            if (_closePrompt) return;
+            _closePrompt = true;
+            try
+            {
+                if (await settings.ResolveDraftsAsync(RootGrid.XamlRoot, "退出管理器"))
+                {
+                    _exitConfirmed = true;
+                    DispatcherQueue.TryEnqueue(Close);
+                }
+            }
+            catch (Exception ex) { _context.AddLog("保留未保存的修改：" + ex.Message); }
+            finally { _closePrompt = false; }
+            return;
+        }
+        if (!_context.SessionActive) return;
         // 申请代理时不能直接退出，否则可能来不及回收本次申请的资源。
         args.Cancel = true;
         if (_closePrompt) return;
@@ -106,6 +128,7 @@ public sealed partial class MainWindow : Window
             if (result == ContentDialogResult.Primary && sender.Presenter is OverlappedPresenter presenter)
                 presenter.Minimize();
             if (result != ContentDialogResult.Secondary) return;
+            if (_settingsPage != null && !await _settingsPage.ResolveDraftsAsync(RootGrid.XamlRoot, "退出管理器")) return;
             await _context.ReleaseAutoProxyAsync();
             _exitConfirmed = true;
             Close();
@@ -505,6 +528,15 @@ public sealed partial class MainWindow : Window
     }
     internal Grid HomeOverlay => RootGrid;
 
+    private void SetSettingsPane()
+    {
+        var narrow = RootGrid.ActualWidth < 1100;
+        var mode = narrow ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+        if (NavView.PaneDisplayMode == mode) return;
+        NavView.PaneDisplayMode = mode;
+        NavView.IsPaneOpen = !narrow;
+    }
+
     private void HomePane()
     {
         bool compact = RootGrid.ActualWidth is > 0 and < 1200;
@@ -561,8 +593,9 @@ public sealed partial class MainWindow : Window
 
     public void Navigate(string tag)
     {
-        var section = tag.ToLowerInvariant();
-        if (section is "install" or "launch" or "java" or "config" or "session") tag = "settings";
+        var section = tag.StartsWith("option:") ? tag : tag.ToLowerInvariant();
+        if (section is "install" or "launch" or "java" or "config" or "session" or "common" or "memory" or "fullscreen" or "size" or "identity" or "proxy"
+            || section.StartsWith("option:")) tag = "settings";
         var item = NavView.MenuItems
             .OfType<NavigationViewItem>()
             .FirstOrDefault(i => string.Equals(i.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
@@ -612,6 +645,7 @@ public sealed partial class MainWindow : Window
             "client" => typeof(ClientPage),
             "history" => typeof(HistoryPage),
             "settings" => typeof(GameSettingsPage),
+            "content" => typeof(GameOptionsPage),
             "launch" => typeof(GameSettingsPage),
             "install" => typeof(GameSettingsPage),
             "tools" => typeof(ToolsPage),
@@ -624,7 +658,9 @@ public sealed partial class MainWindow : Window
         NavView.PaneDisplayMode = updates ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
         NavView.IsPaneOpen = !updates;
         if (tag == "home") HomePane();
+        if (tag is "settings" or "content") SetSettingsPane();
         ContentFrame.Navigate(pageType, tag == "client" ? _restore : tag == "history" ? (_homeBackup ? (object)true : _versionPath) : null);
+        if (ContentFrame.Content is GameSettingsPage page) _settingsPage = page;
         if (updates && ContentFrame.Content is Page current && !_updatePages.Contains(current))
         {
             _updatePages.Add(current);

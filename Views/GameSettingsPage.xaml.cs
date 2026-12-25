@@ -43,6 +43,7 @@ public sealed partial class GameSettingsPage : Page
 
     private sealed class FieldView
     {
+        public required ConfigDocument Document { get; init; }
         public ConfigField Field { get; init; } = null!;
         public Control Control { get; init; } = null!;
         public Border Row { get; init; } = null!;
@@ -69,41 +70,6 @@ public sealed partial class GameSettingsPage : Page
             _subscribed = true;
         }
         UpdateEditorEnabled();
-        if (SettingsPivot.SelectedIndex == 1 && ConfigTab.IsChecked == true) EnsureWorkspace();
-    }
-
-    private string _requestedSection = "launch";
-
-    internal void OpenSection(string section)
-    {
-        _requestedSection = section;
-        if (!IsLoaded) return;
-        var install = section == "install" && !_context.SessionActive;
-        var type = install ? typeof(InstallPage) : typeof(LaunchPage);
-        if (StartFrame.Content?.GetType() != type) StartFrame.Navigate(type);
-        StartFrame.BackStack.Clear();
-        SettingsPivot.SelectedIndex = section == "config" ? 1 : 0;
-        if (section == "config") { ConfigTab.IsChecked = true; EnsureWorkspace(); }
-        if (section == "java" && StartFrame.Content is LaunchPage launch) launch.FocusJava();
-        if (section == "session" && StartFrame.Content is LaunchPage details) details.FocusSession();
-        _requestedSection = "launch";
-    }
-
-    internal void OpenEditor(string? query)
-    {
-        OpenSection("config");
-        SearchBox.Text = query ?? "";
-        SearchBox.Focus(FocusState.Programmatic);
-    }
-
-    private void GameSectionChanged(object sender, RoutedEventArgs e)
-    {
-        if (ConfigPane == null || OptionsFrame == null) return;
-        var config = ReferenceEquals(sender, ConfigTab);
-        ConfigPane.Visibility = config ? Visibility.Visible : Visibility.Collapsed;
-        OptionsFrame.Visibility = config ? Visibility.Collapsed : Visibility.Visible;
-        if (config) EnsureWorkspace();
-        else if (OptionsFrame.Content == null) OptionsFrame.Navigate(typeof(GameOptionsPage));
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -114,12 +80,6 @@ public sealed partial class GameSettingsPage : Page
             _subscribed = false;
         }
         if (StartFrame.Content is LaunchPage) StartFrame.BackStack.Clear();
-    }
-
-    private void PivotChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (SearchBox is null || ConfigTab is null) return;
-        if (SettingsPivot.SelectedIndex == 1 && ConfigTab.IsChecked == true) EnsureWorkspace();
     }
 
     private void GameChanged()
@@ -152,13 +112,13 @@ public sealed partial class GameSettingsPage : Page
         _scanning = true;
         _searchVersion++;
         _autoJumpFirst = false;
-        RescanButton.IsEnabled = false;
+        UpdateEditorEnabled();
         ListSummary.Text = "正在扫描 Mod、语言文件与配置…";
         ToolTipService.SetToolTip(ListSummary, null);
         ConfigWorkspace workspace;
         if (version == null)
         {
-            workspace = ConfigWorkspace.Empty("未找到客户端目录或版本 JSON。请先在「启动」页完成客户端设置。");
+            workspace = ConfigWorkspace.Empty("未找到客户端目录或版本 JSON。请先在「启动设置」中选择客户端。");
         }
         else
         {
@@ -184,11 +144,12 @@ public sealed partial class GameSettingsPage : Page
         _docCache.Clear();
         _searchVersion++;
         _searchItems.Clear();
-        var wanted = preferPath ?? _selected?.FullPath;
+        var wanted = Common ? null : preferPath ?? _selected?.FullPath;
         var restore = !string.IsNullOrWhiteSpace(wanted)
             ? workspace.Files.FirstOrDefault(f => f.FullPath.Equals(wanted, StringComparison.OrdinalIgnoreCase))
             : null;
-        restore ??= workspace.Files.FirstOrDefault(x => x.Format == ConfigFileFormat.Options) ?? workspace.Files.FirstOrDefault();
+        restore ??= MinecraftOptions;
+        if (!Common) restore ??= workspace.Files.FirstOrDefault();
         _selected = restore;
         _document = null;
         _loadVersion++;
@@ -200,8 +161,6 @@ public sealed partial class GameSettingsPage : Page
         FieldsHost.Children.Clear();
         ActionNotice.IsOpen = false;
         DocNotice.IsOpen = false;
-        RescanButton.IsEnabled = true;
-        _scanning = false;
 
         if (!string.IsNullOrWhiteSpace(SearchBox.Text)) QueueSearch();
         else ShowFileList();
@@ -225,7 +184,9 @@ public sealed partial class GameSettingsPage : Page
         NoSelectionState.Visibility = Visibility.Visible;
         ActionNotice.IsOpen = false;
         DocNotice.IsOpen = false;
-        FilePathText.Text = "";
+        EmptyHeading.Text = Common ? "还没有可用的游戏选项" : "未发现配置文件";
+        EmptyDetails.Text = Common ? "首次启动 Minecraft 后将生成 options.txt，也可以在「Mod 配置」中查看其他文件。" :
+            _workspace?.Warnings.FirstOrDefault() ?? "请确认客户端目录，再重新扫描。";
         DocStatsText.Text = "";
         UpdateEditorEnabled();
     }
@@ -242,7 +203,7 @@ public sealed partial class GameSettingsPage : Page
 
     private async void Rescan_Click(object sender, RoutedEventArgs e)
     {
-        if (_scanning) return;
+        if (_scanning || _saving || !await ResolveDraftsAsync(XamlRoot, "重新扫描")) return;
         var previous = _selected?.FullPath;
         var version = MinecraftLauncher.GetClientVersion(_context.State.ClientPath);
         await ScanWorkspaceAsync(version, previous);
@@ -253,7 +214,7 @@ public sealed partial class GameSettingsPage : Page
     private async Task OpenEntryAsync(ConfigFileEntry entry, int? jumpFieldIndex)
     {
         var workspace = _workspace;
-        if (workspace == null) return;
+        if (workspace == null || _scanning) return;
         _selected = entry;
         _document = null;
         var loadNo = ++_loadVersion;
@@ -270,11 +231,14 @@ public sealed partial class GameSettingsPage : Page
         FieldsHost.Children.Add(new TextBlock { Text = "正在读取配置…", FontSize = 12, Opacity = 0.7, Margin = new Thickness(2, 8, 0, 0) });
         UpdateEditorEnabled();
         var files = FilesFor(workspace, entry);
+        // 在 UI 线程取快照。后台读取不能覆盖含草稿的原件。
+        var originals = files.Select(f => (File: f, Original: _drafts.Original(f))).ToArray();
         var docs = await Task.Run(() =>
         {
             var results = new List<ConfigDocument>();
-            foreach (var file in files)
+            foreach (var (file, original) in originals)
             {
+                if (original != null) { results.Add(original); continue; }
                 if (loadNo != Volatile.Read(ref _loadVersion)) break;
                 try { results.Add(workspace.LoadDocument(file)); }
                 catch (Exception ex)
@@ -286,6 +250,7 @@ public sealed partial class GameSettingsPage : Page
         });
         if (loadNo != _loadVersion || !ReferenceEquals(workspace, _workspace)) return;
         _documents.AddRange(docs);
+        ShowDirectory(_showDirectory);
         _document = docs.FirstOrDefault(x => x.Entry == entry);
         if (_document == null) { ClearEditor(); return; }
         FieldsHost.Children.Clear();
@@ -293,8 +258,7 @@ public sealed partial class GameSettingsPage : Page
         if (multi)
         {
             FileTitleText.Text = entry.OwnerName;
-            FormatBadgeText.Text = $"{docs.Count} 个文件";
-            FilePathText.Text = "修改按各自来源文件独立校验、备份和保存。";
+            OwnerCaptionText.Text = $"{docs.Count} 个文件 · 分别备份与保存";
             DocStatsText.Text = $"共 {docs.Sum(d => d.Fields.Count)} 个字段";
         }
         foreach (var doc in docs) BuildDocumentView(doc, multi);
@@ -302,7 +266,15 @@ public sealed partial class GameSettingsPage : Page
         if (string.IsNullOrWhiteSpace(SearchBox.Text)) ShowFileList();
         FieldsHost.UpdateLayout();
         FieldsScroll.ChangeView(null, 0, null, true);
-        if (jumpFieldIndex.HasValue) FocusField(_document, jumpFieldIndex.Value);
+        if (Common && _pendingKey is { } key)
+        {
+            _pendingKey = null;
+            var field = _document.Fields.FirstOrDefault(x => x.Key == key);
+            if (field != null && _groupViews.Any(g => g.Group.Fields.Contains(field))) FocusField(_document, field.Index);
+            else ShowAction(InfoBarSeverity.Informational, $"当前实例未提供 {key}，可在「Mod 配置」中查看全部字段。");
+        }
+        else if (Common && _jumpToCommon) ScrollToCommon();
+        else if (jumpFieldIndex.HasValue) FocusField(_document, jumpFieldIndex.Value);
         else if (multi && entry != docs[0].Entry) ScrollTo(_headers[entry]);
     }
 
@@ -311,12 +283,10 @@ public sealed partial class GameSettingsPage : Page
         _highlighted = null;
         NoSelectionState.Visibility = Visibility.Collapsed;
         EditorHost.Visibility = Visibility.Visible;
-        FileTitleText.Text = entry.FileName;
-        OwnerBadgeText.Text = entry.IsModOwner ? "MOD" : "MINECRAFT";
-        FormatBadgeText.Text = entry.FormatLabel;
-        var owner = _workspace?.OwnerFor(entry.OwnerId);
-        OwnerCaptionText.Text = owner?.Caption ?? entry.OwnerName;
-        FilePathText.Text = entry.FullPath;
+        FileTitleText.Text = Common ? "常用选项" : entry.FileName;
+        ToolTipService.SetToolTip(FileTitleText, entry.FullPath);
+        OwnerCaptionText.Text = Common ? "Minecraft · 需手动保存" :
+            entry.IsModOwner ? entry.OwnerName : entry.Format == ConfigFileFormat.Options ? "Minecraft · 全部字段" : "未归属的配置文件";
         DocStatsText.Text = "";
     }
 
@@ -389,8 +359,21 @@ public sealed partial class GameSettingsPage : Page
             return;
         }
 
-        var expandAll = _documents.Sum(x => x.Fields.Count) <= 260;
-        foreach (var group in doc.Groups)
+        var groups = doc.Groups;
+        if (Common && doc.Format == ConfigFileFormat.Options)
+        {
+            var common = GameContentOptions.ForDocument(doc);
+            groups = common.Groups.Select(group =>
+            {
+                var section = new ConfigGroup { Path = group.Group.Title };
+                section.Fields.AddRange(group.Entries.Select(e => e.Field));
+                return section;
+            }).ToList();
+            DocStatsText.Text = $"options.txt · {groups.Sum(g => g.Fields.Count)} 项常用设置";
+            if (groups.Count == 0) FieldsHost.Children.Add(new TextBlock { Text = "未识别到常用选项，请查看全部字段。", TextWrapping = TextWrapping.Wrap });
+        }
+        var expandAll = Common || _documents.Sum(x => x.Fields.Count) <= 260;
+        foreach (var group in groups)
         {
             var groupRef = group;
             var expander = new Expander
@@ -416,7 +399,7 @@ public sealed partial class GameSettingsPage : Page
                 titleStack.Children.Add(new TextBlock
                 {
                     Text = group.Path,
-                    FontSize = 11,
+                    FontSize = 12,
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128)),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 });
@@ -425,7 +408,7 @@ public sealed partial class GameSettingsPage : Page
             var count = new TextBlock
             {
                 Text = $"{group.Fields.Count} 项",
-                FontSize = 11,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = ThemeBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128)),
             };
@@ -440,7 +423,7 @@ public sealed partial class GameSettingsPage : Page
                 if (built) return;
                 built = true;
                 var lockedNow = _context.StartingGame || _context.IsGameRunning;
-                foreach (var field in groupRef.Fields) content.Children.Add(BuildFieldRow(field, lockedNow));
+                foreach (var field in groupRef.Fields) content.Children.Add(BuildFieldRow(doc, field, lockedNow));
                 UpdateEditorEnabled();
             }
             expander.Expanding += (_, _) => EnsureContent();
@@ -466,18 +449,19 @@ public sealed partial class GameSettingsPage : Page
             $"{doc.Groups.Count} 个分组",
         };
         if (doc.EditableFieldCount > 0) parts.Add($"{doc.EditableFieldCount} 个可编辑");
-        if (doc.TranslatedFieldCount > 0) parts.Add($"语言文件中文名 {doc.TranslatedFieldCount} 项");
+        if (doc.TranslatedFieldCount > 0) parts.Add($"中文名称 {doc.TranslatedFieldCount} 项");
         if (doc.Warnings.Count > 0) parts.Add($"{doc.Warnings.Count} 条解析提示");
         return string.Join(" · ", parts);
     }
 
     // ---------- 字段控件 ----------
 
-    private Border BuildFieldRow(ConfigField field, bool locked)
+    private Border BuildFieldRow(ConfigDocument doc, ConfigField field, bool locked)
     {
+        var value = _drafts.Value(doc, field);
+        var definition = doc.Format == ConfigFileFormat.Options ? GameContentOptions.Definition(field) : null;
         var secondary = ThemeBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128));
         var tertiary = ThemeBrush("TextFillColorTertiaryBrush", Windows.UI.Color.FromArgb(150, 128, 128, 128));
-        var accent = ThemeBrush("AccentTextFillColorPrimaryBrush", Windows.UI.Color.FromArgb(255, 0, 120, 212));
 
         var border = new Border
         {
@@ -488,32 +472,35 @@ public sealed partial class GameSettingsPage : Page
             Background = TransparentBrush,
         };
         var grid = new Grid { ColumnSpacing = 14 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(292) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
 
         var labels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var title = new TextBlock { Text = field.Title, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        var titleRow = new Grid { ColumnSpacing = 6 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition());
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = new TextBlock { Text = field.Title, FontSize = 14, TextWrapping = TextWrapping.Wrap };
         if (!string.IsNullOrWhiteSpace(field.DisplayName)) title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         titleRow.Children.Add(title);
         var modified = new TextBlock
         {
             Text = "已修改",
-            FontSize = 10,
-            Foreground = accent,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Visibility = Visibility.Collapsed,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        Grid.SetColumn(modified, 1);
         titleRow.Children.Add(modified);
         labels.Children.Add(titleRow);
-        if (!string.IsNullOrWhiteSpace(field.DisplayName) || field.FullPath != field.Key)
-            labels.Children.Add(new TextBlock { Text = field.FullPath, FontSize = 11, Foreground = secondary, TextWrapping = TextWrapping.Wrap });
+        if (!Common && (!string.IsNullOrWhiteSpace(field.DisplayName) || field.FullPath != field.Key))
+            labels.Children.Add(new TextBlock { Text = field.FullPath, FontSize = 12, Foreground = secondary, TextWrapping = TextWrapping.Wrap });
         if (!string.IsNullOrWhiteSpace(field.Description))
         {
             var description = new TextBlock
             {
                 Text = field.Description,
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = secondary,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 2,
@@ -523,7 +510,7 @@ public sealed partial class GameSettingsPage : Page
             ToolTipService.SetToolTip(description, field.Description);
         }
         if (field.IsReadOnly)
-            labels.Children.Add(new TextBlock { Text = "只读 · " + (field.ReadOnlyReason ?? "复杂值"), FontSize = 10, Foreground = tertiary });
+            labels.Children.Add(new TextBlock { Text = "只读 · " + (field.ReadOnlyReason ?? "复杂值"), FontSize = 12, Foreground = tertiary });
         var labelTip = field.Title + "\n" + field.FullPath + (string.IsNullOrWhiteSpace(field.Description) ? "" : "\n" + field.Description);
         ToolTipService.SetToolTip(labels, labelTip);
         grid.Children.Add(labels);
@@ -553,11 +540,30 @@ public sealed partial class GameSettingsPage : Page
             control = textBox;
             ToolTipService.SetToolTip(textBox, ConfigFormatting.Truncate(previewRaw, 1200));
         }
+        else if (definition?.Editor == GameContentOptionEditor.Volume &&
+                 double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var volume) && volume is >= 0 and <= 1)
+        {
+            var slider = new Slider
+            {
+                Minimum = 0, Maximum = 100, StepFrequency = 1, SmallChange = 1, LargeChange = 10,
+                Value = volume * 100, IsEnabled = !locked, IsThumbToolTipEnabled = false,
+                Margin = new Thickness(0, 0, 58, 0)
+            };
+            control = slider;
+        }
+        else if (definition?.Choices is { Count: > 0 } choices && choices.Any(c => c.Value == value))
+        {
+            control = new ComboBox
+            {
+                ItemsSource = choices, DisplayMemberPath = "Label", SelectedItem = choices.First(c => c.Value == value),
+                HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = !locked
+            };
+        }
         else if (field.Kind == ConfigValueKind.Boolean)
         {
             toggle = new ToggleSwitch
             {
-                IsOn = field.Value == "true",
+                IsOn = value == "true",
                 OnContent = "开",
                 OffContent = "关",
                 MinWidth = 0,
@@ -568,7 +574,7 @@ public sealed partial class GameSettingsPage : Page
         }
         else if (field.Kind == ConfigValueKind.Integer)
         {
-            if (long.TryParse(field.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer) &&
+            if (long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer) &&
                 integer >= -9007199254740991L && integer <= 9007199254740991L)
             {
                 number = new NumberBox
@@ -586,7 +592,7 @@ public sealed partial class GameSettingsPage : Page
             {
                 textBox = new TextBox
                 {
-                    Text = field.Value,
+                    Text = value,
                     FontFamily = new FontFamily("Cascadia Mono"),
                     FontSize = 12,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -600,7 +606,7 @@ public sealed partial class GameSettingsPage : Page
         }
         else if (field.Kind == ConfigValueKind.Float)
         {
-            if (double.TryParse(field.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var numberValue) &&
+            if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var numberValue) &&
                 !double.IsNaN(numberValue) && !double.IsInfinity(numberValue))
             {
                 number = new NumberBox
@@ -618,7 +624,7 @@ public sealed partial class GameSettingsPage : Page
             {
                 textBox = new TextBox
                 {
-                    Text = field.Value,
+                    Text = value,
                     FontFamily = new FontFamily("Cascadia Mono"),
                     FontSize = 12,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -631,10 +637,10 @@ public sealed partial class GameSettingsPage : Page
         }
         else
         {
-            var multiline = field.IsMultiline || field.Value.Contains('\n') || field.Value.Contains('\r');
+            var multiline = field.IsMultiline || value.Contains('\n') || value.Contains('\r');
             textBox = new TextBox
             {
-                Text = field.Value,
+                Text = value,
                 AcceptsReturn = multiline,
                 TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -655,14 +661,48 @@ public sealed partial class GameSettingsPage : Page
             control = textBox;
         }
 
-        Grid.SetColumn(control, 1);
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        TextBlock? percentage = null;
+        if (control is Slider sliderControl)
+        {
+            percentage = new TextBlock
+            {
+                Text = $"{sliderControl.Value:0.##}%", HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+            };
+            sliderControl.ValueChanged += (_, args) => percentage.Text = $"{args.NewValue:0.##}%";
+            grid.Children.Add(percentage);
+        }
+        void Reflow(double width)
+        {
+            var stacked = width < 400;
+            Grid.SetColumnSpan(labels, stacked ? 2 : 1);
+            Grid.SetRow(control, stacked ? 1 : 0);
+            Grid.SetColumn(control, stacked ? 0 : 1);
+            Grid.SetColumnSpan(control, stacked ? 2 : 1);
+            if (percentage != null)
+            {
+                Grid.SetRow(percentage, stacked ? 1 : 0);
+                Grid.SetColumn(percentage, stacked ? 0 : 1);
+                Grid.SetColumnSpan(percentage, stacked ? 2 : 1);
+            }
+            grid.RowSpacing = stacked ? 6 : 0;
+        }
+        Reflow(FieldsScroll.ActualWidth - 72);
+        grid.SizeChanged += (_, e) => Reflow(e.NewSize.Width);
+        control.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(control);
         border.Child = grid;
 
-        var view = new FieldView { Field = field, Control = control, Row = border, Modified = modified };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, field.Title);
+        modified.Visibility = value == field.Value ? Visibility.Collapsed : Visibility.Visible;
+        var view = new FieldView { Document = doc, Field = field, Control = control, Row = border, Modified = modified };
         if (field.Editable)
         {
-            if (toggle != null) toggle.Toggled += (_, _) => UpdateFieldModified(view);
+            if (control is Slider volumeSlider) volumeSlider.ValueChanged += (_, _) => UpdateFieldModified(view);
+            else if (control is ComboBox choice) choice.SelectionChanged += (_, _) => UpdateFieldModified(view);
+            else if (toggle != null) toggle.Toggled += (_, _) => UpdateFieldModified(view);
             else if (number != null) number.ValueChanged += (_, _) => UpdateFieldModified(view);
             else if (textBox != null) textBox.TextChanged += (_, _) => UpdateFieldModified(view);
         }
@@ -675,6 +715,8 @@ public sealed partial class GameSettingsPage : Page
         var field = view.Field;
         switch (view.Control)
         {
+            case Slider slider: return ConfigFormatting.FormatFloat(slider.Value / 100);
+            case ComboBox { SelectedItem: GameContentOptionChoice choice }: return choice.Value;
             case ToggleSwitch toggle when field.Kind == ConfigValueKind.Boolean:
                 return toggle.IsOn ? "true" : "false";
             case NumberBox box when field.Kind == ConfigValueKind.Integer:
@@ -697,8 +739,12 @@ public sealed partial class GameSettingsPage : Page
 
     private void UpdateFieldModified(FieldView view)
     {
-        if (!view.Field.Editable) return;
-        var changed = !string.Equals(ReadInput(view), view.Field.Value, StringComparison.Ordinal);
+        if (_saving || _scanning || !view.Field.Editable || !_fieldViews.TryGetValue(view.Field, out var current) ||
+            current != view) return;
+        var input = ReadInput(view);
+        _drafts.Set(view.Document, view.Field, input);
+        RefreshDraftStatus();
+        var changed = input != view.Field.Value;
         view.Modified.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -745,12 +791,12 @@ public sealed partial class GameSettingsPage : Page
     private void UpdateEditorEnabled()
     {
         var locked = _context.SessionActive;
-        foreach (var view in _fieldViews.Values) view.Control.IsEnabled = !locked && !_saving;
-        var editable = !locked && !_saving && _documents.Any(d => d.IsEditable && d.ReadOnlyReason == null);
-        FileList.IsEnabled = SearchBox.IsEnabled = !_saving;
-        RescanButton.IsEnabled = !_saving && !_scanning;
-        SaveButton.IsEnabled = editable;
-        ReloadButton.IsEnabled = !_saving && _document != null;
+        var available = !_saving && !_scanning;
+        foreach (var view in _fieldViews.Values) view.Control.IsEnabled = !locked && available;
+        SectionBar.IsEnabled = CommonJump.IsEnabled = AllFields.IsEnabled = !_saving;
+        FileList.IsEnabled = SearchBox.IsEnabled = RescanButton.IsEnabled = available;
+        RefreshDraftStatus();
+        ReloadButton.IsEnabled = available && _document != null;
         ExpandAllButton.IsEnabled = _groupViews.Count > 0;
         CollapseAllButton.IsEnabled = _groupViews.Count > 0;
         RunNotice.IsOpen = locked;
@@ -766,61 +812,6 @@ public sealed partial class GameSettingsPage : Page
         ActionNotice.Title = "";
         ActionNotice.Message = message;
         ActionNotice.IsOpen = true;
-    }
-
-    private async void Save_Click(object sender, RoutedEventArgs e)
-    {
-        if (_saving || _selected == null || _context.SessionActive || _context.State.Busy) return;
-        var edits = _documents.Where(doc => doc.ReadOnlyReason == null && doc.IsEditable)
-            .Select(doc => (Doc: doc, Inputs: doc.Fields.Where(f => f.Editable && _fieldViews.ContainsKey(f))
-                .Select(f => (Field: f, Value: ReadInput(_fieldViews[f])))
-                .Where(x => x.Value != x.Field.Value).ToDictionary(x => x.Field.Index, x => x.Value)))
-            .Where(x => x.Inputs.Count != 0).ToList();
-        if (edits.Count == 0) { ShowAction(InfoBarSeverity.Informational, "没有检测到修改。"); return; }
-        var backupDir = Path.Combine(AppEnvironment.DataRoot, "options-backup", "config-editor");
-        _saving = true;
-        _context.State.Busy = true;
-        UpdateEditorEnabled();
-        var saved = new List<string>();
-        var errors = new List<string>();
-        try
-        {
-            foreach (var (doc, inputs) in edits)
-            {
-                var result = await Task.Run(() => ConfigDocumentLoader.Save(doc, inputs, backupDir));
-                if (!result.Success)
-                {
-                    errors.Add(doc.Entry.FileName + "：" + result.Message);
-                    continue;
-                }
-                saved.Add(doc.Entry.FileName);
-                _docCache.TryRemove(doc.Entry.FullPath, out _);
-            }
-            if (errors.Count > 0)
-            {
-                var prefix = saved.Count == 0 ? "" : "已保存 " + string.Join("、", saved) + "。其余文件未覆盖，请保留修改内容后重新读取。";
-                ShowAction(InfoBarSeverity.Error, prefix + string.Join(" ", errors));
-                return;
-            }
-            await OpenEntryAsync(edits[0].Doc.Entry, edits[0].Inputs.Keys.First());
-            ShowAction(InfoBarSeverity.Success, $"已保存 {saved.Count} 个文件，将在下次启动游戏时生效。备份目录：{backupDir}");
-        }
-        catch (Exception ex) { ShowAction(InfoBarSeverity.Error, ex.Message); }
-        finally
-        {
-            _saving = false;
-            _context.State.Busy = false;
-            UpdateEditorEnabled();
-        }
-    }
-
-    private async void Reload_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected == null) return;
-        var entry = _documents.FirstOrDefault(d => _highlighted != null && d.Fields.Contains(_highlighted.Field))?.Entry ?? _selected;
-        var keep = _highlighted?.Field.Index;
-        await OpenEntryAsync(entry, keep);
-        ShowAction(InfoBarSeverity.Informational, "已从磁盘重新读取配置。");
     }
 
     private void ExpandAll_Click(object sender, RoutedEventArgs e)
@@ -877,6 +868,7 @@ public sealed partial class GameSettingsPage : Page
         {
             _searchVersion++;
             _searchItems.Clear();
+            SearchEmpty.Visibility = Visibility.Collapsed;
             ShowFileList();
             return;
         }
@@ -1023,6 +1015,8 @@ public sealed partial class GameSettingsPage : Page
         }
         _searchItems.Clear();
         _searchItems.AddRange(items);
+        SearchEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchEmpty.Text = "没有匹配项。试试中文名称、原始键或 Mod 名。";
         FileList.ItemsSource = items;
         FileList.SelectedItem = null;
         var fieldHits = hits.Count(h => h.Field != null);
@@ -1050,6 +1044,7 @@ public sealed partial class GameSettingsPage : Page
     private void JumpToSearchHit(ConfigListItem item)
     {
         if (item.Entry == null) return;
+        ShowDirectory(false);
         var current = _documents.FirstOrDefault(d => d.Entry == item.Entry);
         SearchBox.Text = "";
         if (current != null)

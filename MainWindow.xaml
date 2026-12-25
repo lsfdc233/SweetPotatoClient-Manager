@@ -48,6 +48,9 @@
                 <NavigationViewItem Content="游戏设置" Tag="settings">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="内容与存档" Tag="content">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="安装" Tag="install" Visibility="Collapsed">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -66,7 +69,7 @@
                     <Border x:Name="PlayerCard" Padding="10,8" Margin="4,6,4,10" CornerRadius="10"
                             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="当前玩家" FontSize="10"
+                            <TextBlock Text="管理器账号" FontSize="10"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                             <TextBlock x:Name="PanePlayerName" Text="读取中..." FontSize="13" FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"/>

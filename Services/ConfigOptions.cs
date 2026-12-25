@@ -67,8 +67,10 @@ public static class ConfigOptions
         }
         else if (IsInteger(raw, out var integer))
         {
-            kind = ConfigValueKind.Integer;
-            value = integer.ToString(CultureInfo.InvariantCulture);
+            // 端点常写成 0 或 1，仍应允许下次保存小数音量。
+            var volume = GameContentOptions.IsVolume(key);
+            kind = volume ? ConfigValueKind.Float : ConfigValueKind.Integer;
+            value = volume ? ConfigFormatting.FormatFloat(integer) : integer.ToString(CultureInfo.InvariantCulture);
         }
         else if (IsFloat(raw, out var number))
         {
