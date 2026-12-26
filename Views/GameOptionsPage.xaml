@@ -15,41 +15,48 @@
             </Grid>
         </DataTemplate>
     </Page.Resources>
-    <Grid ColumnSpacing="18" Margin="0,4,0,0">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="196"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-        <Grid RowSpacing="10">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                    CornerRadius="10" Padding="6">
-                <ListView x:Name="Categories" SelectionMode="Single" SelectionChanged="CategoryChanged"
-                          ItemTemplate="{StaticResource CategoryTemplate}"
-                          HorizontalContentAlignment="Stretch" ShowsScrollingPlaceholders="False"
-                          AutomationProperties.Name="实例功能分类"/>
-            </Border>
-            <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                    CornerRadius="10" Padding="12">
-                <StackPanel Spacing="5">
-                    <TextBlock Text="当前实例" FontSize="11"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <TextBlock x:Name="InstanceNameText" FontSize="14" FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="InstancePathText" FontSize="11" TextWrapping="Wrap" MaxLines="3"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <TextBlock x:Name="GameStateText" FontSize="11"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <InfoBar x:Name="RunNotice" IsOpen="False" IsClosable="False" Severity="Warning"
-                             Title="只读模式" Message="游戏运行中，修改类操作已禁用。"/>
-                </StackPanel>
-            </Border>
+    <Grid Padding="24,16,24,20" RowSpacing="16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <TextBlock Text="内容与存档" Style="{StaticResource ListPageTitle}"/>
+        <Grid x:Name="ContentGrid" Grid.Row="1" ColumnSpacing="18">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="RailWidth" Width="185"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="CompactCategories" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Stretch"
+                      Margin="0,0,0,12" DisplayMemberPath="Name" SelectionChanged="CategoryChanged" AutomationProperties.Name="内容分类"/>
+            <Grid x:Name="CategoryRail" Grid.Row="1" RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        CornerRadius="10" Padding="6">
+                    <ListView x:Name="Categories" SelectionMode="Single" SelectionChanged="CategoryChanged"
+                              ItemTemplate="{StaticResource CategoryTemplate}"
+                              HorizontalContentAlignment="Stretch" ShowsScrollingPlaceholders="False"
+                              AutomationProperties.Name="实例功能分类"/>
+                </Border>
+                <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        CornerRadius="10" Padding="12">
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="当前实例" FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="InstanceNameText" FontSize="14" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="InstancePathText" FontSize="11" TextWrapping="Wrap" MaxLines="3"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="GameStateText" FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <InfoBar x:Name="RunNotice" IsOpen="False" IsClosable="False" Severity="Warning"
+                                 Title="只读模式" Message="游戏运行中，修改类操作已禁用。"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Frame x:Name="ContentFrame" Grid.Row="1" Grid.Column="1"/>
         </Grid>
-        <Frame x:Name="ContentFrame" Grid.Column="1"/>
     </Grid>
 </Page>

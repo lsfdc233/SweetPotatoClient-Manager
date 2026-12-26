@@ -219,9 +219,11 @@ public sealed partial class ManagerContext
         }
     }
 
+    internal Func<Task<bool>>? BeforeClientChange { get; set; }
+
     public async Task<bool> InstallAsync(string target)
     {
-        if (SessionActive || State.Busy) return false;
+        if (SessionActive || State.Busy || BeforeClientChange != null && !await BeforeClientChange()) return false;
         State.Busy = true;
         State.Phase = "安装客户端";
         State.Progress = 0;
@@ -252,7 +254,7 @@ public sealed partial class ManagerContext
 
     public async Task<bool> SelectAsync(string target)
     {
-        if (SessionActive || State.Busy) return false;
+        if (SessionActive || State.Busy || BeforeClientChange != null && !await BeforeClientChange()) return false;
         State.Busy = true;
         try
         {

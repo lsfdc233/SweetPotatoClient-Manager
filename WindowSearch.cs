@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using SweetPotatoManager.Views;
+using SweetPotatoManager.Services;
 using Windows.Graphics;
 using Windows.System;
 
@@ -76,7 +77,7 @@ public sealed partial class MainWindow
             {
                 ClientPage c => c.Search,
                 HistoryPage h => h.Search,
-                _ => new PageSearch("搜索管理器功能", "搜索功能")
+                _ => new PageSearch("搜索功能或设置", "搜索功能")
             };
             if (_scope.Text.Length == 0 && _queries.TryGetValue(type, out var saved)) _scope.Text = saved;
             _scope.Changed += SyncSearch;
@@ -158,27 +159,59 @@ public sealed partial class MainWindow
         finally { _syncSearch = false; }
     }
 
-    private IEnumerable<NavigationViewItem> Matches(string query)
+    private static readonly (string Label, string Tag, string Keywords)[] SettingTargets =
+    [
+        ("启动设置 › 启动时请求全屏", "fullscreen", "fullscreen"),
+        ("启动设置 › 指定窗口尺寸", "size", "分辨率 宽度 高度 resolution"),
+        ("启动设置 › 最大内存与初始内存", "memory", "memory xmx xms"),
+        ("启动设置 › Java 运行环境", "java", "javaw jdk"),
+        ("启动设置 › 游戏身份", "identity", "账号 离线 玩家名 正版 第三方"),
+        ("启动设置 › 网络代理", "proxy", "proxy"),
+        ("启动设置 › 本次运行与日志", "session", "log"),
+        ("启动设置 › 常用选项", "common", "Minecraft options.txt"),
+        ("游戏设置 › Mod 配置", "config", "配置文件"),
+    ];
+
+    private IEnumerable<(string Label, string Tag)> Matches(string query)
     {
         var term = query.Trim();
-        return NavView.MenuItems.OfType<NavigationViewItem>().Where(x =>
-            x.IsEnabled && x.Tag is string tag && (x.Content.ToString()!.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                tag.Contains(term, StringComparison.OrdinalIgnoreCase) || tag == "history" && "创建备份".Contains(term)));
+        if (term.Length == 0) yield break;
+        bool Has(string value) => value.Contains(term, StringComparison.OrdinalIgnoreCase);
+        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+            if (item.IsEnabled && item.Tag is string tag && item.Content?.ToString() is string title &&
+                (Has(title) || Has(tag) || tag == "history" && Has("创建备份") ||
+                 tag == "content" && Has("资源包 光影 世界 截图 模组")))
+                yield return (title, tag);
+        foreach (var item in SettingTargets)
+            if (Has(item.Label) || Has(item.Keywords)) yield return (item.Label, item.Tag);
+        foreach (var option in GameContentOptions.Catalog.SelectMany(group => group.Options))
+        {
+            var label = $"启动设置 › Minecraft › {option.Label} · {option.Key}";
+            if (Has(label)) yield return (label, "option:" + option.Key);
+        }
     }
+
+    private const string NoMatch = "没有匹配的功能或设置，请换个关键词";
 
     private void SearchEdited(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (_syncSearch || _scope == null || args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
         _scope.Text = sender.Text;
-        if (NavigationSearch)
-            sender.ItemsSource = Matches(sender.Text).Select(x => x.Content.ToString()).ToArray();
+        if (!NavigationSearch) return;
+        var labels = Matches(sender.Text).Select(x => x.Label).ToArray();
+        sender.ItemsSource = labels.Length == 0 && !string.IsNullOrWhiteSpace(sender.Text) ? new[] { NoMatch } : labels;
     }
 
     private void SearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        if (!NavigationSearch || _context.State.Busy) return;
+        if (!NavigationSearch || _scope == null || _context.State.Busy) return;
         var text = args.ChosenSuggestion as string ?? args.QueryText.Trim();
-        if (text.Length > 0 && Matches(text).FirstOrDefault()?.Tag is string tag) Navigate(tag);
+        if (text.Length == 0) return;
+        var match = Matches(text).FirstOrDefault();
+        if (match.Tag == null) { ShowInfo(NoMatch); return; }
+        _scope.Text = "";
+        sender.ItemsSource = null;
+        Navigate(match.Tag);
     }
 
     private void SearchKeyDown(object sender, KeyRoutedEventArgs args)

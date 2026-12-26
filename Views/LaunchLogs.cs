@@ -14,6 +14,7 @@ public sealed partial class LaunchPage
 
     internal void FocusSession() => DispatcherQueue.TryEnqueue(() =>
     {
+        SessionExpander.IsExpanded = true;
         LogSearch.StartBringIntoView();
         LogSearch.Focus(FocusState.Programmatic);
     });
@@ -29,7 +30,7 @@ public sealed partial class LaunchPage
 
     private void RefreshLaunchLog(bool force = false)
     {
-        if (!IsLoaded || LogBox == null || AppServices.MainWindow is not MainWindow { IsWindowActive: true }) return;
+        if (!IsLoaded || !SessionExpander.IsExpanded || LogBox == null || AppServices.MainWindow is not MainWindow { IsWindowActive: true }) return;
         if (_displayedStart != _context.GameStartedAt)
         {
             _displayedStart = _context.GameStartedAt;

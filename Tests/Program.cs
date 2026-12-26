@@ -78,6 +78,7 @@ try
         }
         return;
     }
+    ConfigDraftTests.Run(Path.Combine(root, "settings"), Check);
     await SettingsTests.Run(Path.Combine(root, "settings-tests"), Check);
     await SessionTests.Run(Path.Combine(root, "session-tests"), Check);
     DiagnosticsTests.Run(Path.Combine(root, "diagnostics-tests"), Check);

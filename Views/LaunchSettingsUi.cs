@@ -28,11 +28,10 @@ public sealed partial class LaunchPage
     private void BuildIdentity()
     {
         IdentityHost.Children.Clear();
-        IdentityHost.Children.Add(new TextBlock { Text = "玩家身份", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         var body = new Grid { ColumnSpacing = 24, VerticalAlignment = VerticalAlignment.Center };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var modes = new StackPanel { Orientation = Orientation.Vertical, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var modes = new StackPanel { Orientation = Orientation.Vertical, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         _modeMs = new RadioButton { Content = "正版", GroupName = "IdentityMode" };
         _modeThird = new RadioButton { Content = "第三方", GroupName = "IdentityMode" };
         _modeOffline = new RadioButton { Content = "离线", GroupName = "IdentityMode" };
@@ -41,8 +40,8 @@ public sealed partial class LaunchPage
             modes.Children.Add(mode);
             mode.Checked += (_, _) => { if (!_identitySync) UpdateIdentity(); };
         }
-        var avatarArea = new StackPanel { Spacing = 4, Width = 92, HorizontalAlignment = HorizontalAlignment.Center };
-        var avatarHost = new Border { Width = 76, Height = 76, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 128, 128, 128)), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(80, 128, 128, 128)), BorderThickness = new Thickness(1) };
+        var avatarArea = new StackPanel { Spacing = 4, Width = 192, HorizontalAlignment = HorizontalAlignment.Center };
+        var avatarHost = new Border { HorizontalAlignment = HorizontalAlignment.Center, Width = 76, Height = 76, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 128, 128, 128)), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(80, 128, 128, 128)), BorderThickness = new Thickness(1) };
         var avatarGrid = new Grid();
         _identityAvatar = new Image { Stretch = Stretch.UniformToFill };
         avatarGrid.Children.Add(_identityAvatar);
@@ -69,12 +68,20 @@ public sealed partial class LaunchPage
         avatarArea.Children.Add(avatarHost);
         _identityName = new Button { Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Center, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
         _identityName.ContextFlyout = menu;
-        _identityName.Click += (_, _) => { if (PlayerAccountService.Current.Mode == "offline" && PlayerAccountService.Current.LoggedIn) { _offlineBox!.Visibility = Visibility.Visible; _offlineBox.Text = PlayerAccountService.Current.Name; _offlineBox.Focus(FocusState.Programmatic); } };
-        avatarArea.Children.Add(_identityName);
+        _identityName.Click += (_, _) =>
+        {
+            if (!PlayerAccountService.Current.LoggedIn || PlayerAccountService.Current.Mode != SelectedMode)
+                _ = BeginLoginAsync();
+            else if (SelectedMode == "offline") EditOfflineName();
+            else menu.ShowAt(_identityName);
+        };
+        var nameSlot = new Grid { MinHeight = 36 };
+        nameSlot.Children.Add(_identityName);
         _offlineBox = new TextBox { MaxLength = 16, Visibility = Visibility.Collapsed, PlaceholderText = "离线玩家名", FontSize = 12 };
         _offlineBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) SaveOfflineName(); };
         _offlineBox.LostFocus += (_, _) => SaveOfflineName();
-        avatarArea.Children.Add(_offlineBox);
+        nameSlot.Children.Add(_offlineBox);
+        avatarArea.Children.Add(nameSlot);
         body.Children.Add(avatarArea);
         Grid.SetColumn(modes, 1);
         body.Children.Add(modes);
@@ -136,10 +143,20 @@ public sealed partial class LaunchPage
         }
     }
 
+    private void EditOfflineName()
+    {
+        _identityName!.Visibility = Visibility.Collapsed;
+        _offlineBox!.Visibility = Visibility.Visible;
+        _offlineBox.Text = PlayerAccountService.Current.Mode == "offline" ? PlayerAccountService.Current.Name : ConfigStore.Current.GamePlayerName;
+        _offlineBox.Focus(FocusState.Programmatic);
+        _offlineBox.SelectAll();
+    }
+
     private void SaveOfflineName()
     {
         if (_context.SessionActive || _offlineBox?.Visibility != Visibility.Visible) return;
         _offlineBox.Visibility = Visibility.Collapsed;
+        _identityName!.Visibility = Visibility.Visible;
         var name = _offlineBox.Text.Trim();
         if (name.Length == 0) return;
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_]{1,16}$"))
@@ -152,6 +169,7 @@ public sealed partial class LaunchPage
         _avatarAttemptKey = null;
         UpdateIdentity();
         RefreshPage();
+        RuntimeSaved();
     }
 
     // ---------------- 登录入口 ----------------
@@ -162,9 +180,7 @@ public sealed partial class LaunchPage
         var mode = SelectedMode;
         if (mode == "offline")
         {
-            _offlineBox!.Visibility = Visibility.Visible;
-            _offlineBox.Text = PlayerAccountService.Current.Mode == "offline" ? PlayerAccountService.Current.Name : ConfigStore.Current.GamePlayerName;
-            _offlineBox.Focus(FocusState.Programmatic);
+            EditOfflineName();
             return;
         }
         await RunIdentityActionAsync(async () =>
@@ -393,9 +409,7 @@ public sealed partial class LaunchPage
         if (!account.LoggedIn) { IdentityNotice("请先登录玩家身份。"); return; }
         if (account.Mode == "offline")
         {
-            _offlineBox!.Visibility = Visibility.Visible;
-            _offlineBox.Text = account.Name;
-            _offlineBox.Focus(FocusState.Programmatic);
+            EditOfflineName();
             return;
         }
         if (account.Mode == "thirdparty")
@@ -668,12 +682,13 @@ public sealed partial class LaunchPage
             _identityAvatar.Source = source;
             _identityAvatar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         }
+        if (_offlineBox != null && mode != "offline") _offlineBox.Visibility = Visibility.Collapsed;
         if (_identityName != null)
         {
-            _identityName.Content = active ? account.Name : "";
-            _identityName.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            _identityName.Content = active ? (mode == "offline" ? $"{account.Name}  ·  编辑" : account.Name)
+                : mode == "offline" ? "设置离线名称" : "登录账号";
+            _identityName.Visibility = _offlineBox?.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         }
-        if (_offlineBox != null && (!active || mode != "offline")) _offlineBox.Visibility = Visibility.Collapsed;
         if (active && mode != "offline") QueueAvatarLoad(account);
     }
 
@@ -721,9 +736,9 @@ public sealed partial class LaunchPage
                 return;
             }
         }
-        PlayerAvatar.Visibility = Visibility.Collapsed;
-        var id = (_version.JsonId + " " + _version.Name).ToLowerInvariant();
-        PackGlyph.Text = id.Contains("neo") ? "🦊" : id.Contains("forge") ? "🔨" : id.Contains("fabric") ? "🧵" : id.Contains("quilt") ? "🧶" : PlayerAccountService.Current.Mode == "microsoft" ? "🧱" : "📦";
+        PlayerAvatar.Source = UiHelpers.LoadBitmap(IOPath.Combine(AppContext.BaseDirectory, "Assets", "HomeAvatar.png"));
+        PlayerAvatar.Visibility = Visibility.Visible;
+        PackGlyph.Text = "";
     }
 
     // ---------- 性能监视器 ----------
@@ -757,8 +772,18 @@ public sealed partial class LaunchPage
         PerformanceHost.Children.Add(_ramCanvas);
     }
 
+    private void MonitorChanged(Expander sender, object args)
+    {
+        if (IsLoaded) StartPerformance();
+    }
+
     private void StartPerformance()
     {
+        if (!PerformanceExpander.IsExpanded && !SessionExpander.IsExpanded)
+        {
+            StopPerformance();
+            return;
+        }
         _perfTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _perfTimer.Tick -= PerformanceTick;
         _perfTimer.Tick += PerformanceTick;
@@ -771,6 +796,7 @@ public sealed partial class LaunchPage
     private void PerformanceTick(object? sender, object e)
     {
         RefreshLaunchLog();
+        if (!PerformanceExpander.IsExpanded) return;
         var cpu = SampleCpu();
         SampleMemory(out var used, out var total);
         for (int i = 0; i < 59; i++) { _cpuHistory[i] = _cpuHistory[i + 1]; _ramHistory[i] = _ramHistory[i + 1]; }

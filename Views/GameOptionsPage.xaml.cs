@@ -4,21 +4,16 @@ using SweetPotatoManager.Services;
 
 namespace SweetPotatoManager.Views;
 
-/// <summary>
-/// 「游戏设置 → 设置」Pivot 的宿主页：左侧实例功能列表，右侧按分类导航到真实的游戏内容页面
-/// （设置、修改、导出、存档、截图、模组、资源包、光影包）。
-/// </summary>
+/// <summary>管理当前实例的模组、存档、截图与资源文件。</summary>
 public sealed partial class GameOptionsPage : Page
 {
     private readonly ManagerContext _context = AppServices.RequireContext();
     private readonly List<GameOptionsCategoryItem> _categories =
     [
-        new("settings", "设置", "\uE713"),
-        new("mods", "修改", "\uE70F"),
+        new("modlist", "模组", "\uE74C"),
         new("export", "导出", "\uE792"),
         new("saves", "存档", "\uE74E"),
         new("screenshots", "截图", "\uE91B"),
-        new("modlist", "模组", "\uE74C"),
         new("resourcepacks", "资源包", "\uE7B8"),
         new("shaderpacks", "光影包", "\uE706"),
     ];
@@ -28,7 +23,15 @@ public sealed partial class GameOptionsPage : Page
     public GameOptionsPage()
     {
         InitializeComponent();
-        Categories.ItemsSource = _categories;
+        Categories.ItemsSource = CompactCategories.ItemsSource = _categories;
+        SizeChanged += (_, e) =>
+        {
+            bool small = e.NewSize.Width < 800;
+            CategoryRail.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+            RailWidth.Width = new GridLength(small ? 0 : 185);
+            CompactCategories.Visibility = small ? Visibility.Visible : Visibility.Collapsed;
+            ContentGrid.ColumnSpacing = small ? 0 : 18;
+        };
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -44,8 +47,7 @@ public sealed partial class GameOptionsPage : Page
         RefreshChrome();
         if (Categories.SelectedIndex < 0)
         {
-            var wanted = _categories.FindIndex(item => item.Key == "settings");
-            Categories.SelectedIndex = wanted >= 0 ? wanted : 0;
+            Categories.SelectedIndex = 0;
         }
         else
         {
@@ -80,6 +82,12 @@ public sealed partial class GameOptionsPage : Page
     private void CategoryChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_subscribed) return;
+        if (ReferenceEquals(sender, CompactCategories))
+        {
+            Categories.SelectedIndex = CompactCategories.SelectedIndex;
+            return;
+        }
+        CompactCategories.SelectedIndex = Categories.SelectedIndex;
         NavigateSelected();
     }
 
@@ -91,7 +99,7 @@ public sealed partial class GameOptionsPage : Page
         InstanceNameText.Text = version?.Name ??
             (string.IsNullOrWhiteSpace(_context.State.ClientPath) ? "未选择实例" : Path.GetFileName(_context.State.ClientPath));
         InstancePathText.Text = directory.Length == 0
-            ? "未找到 SweetPotatoClient 实例目录，请先在「启动」中确认实例。"
+            ? "未找到 SweetPotatoClient 实例目录，请先在「启动设置」中确认实例。"
             : directory;
         var starting = _context.StartingGame;
         var running = _context.IsGameRunning;
@@ -106,16 +114,6 @@ public sealed partial class GameOptionsPage : Page
         var key = _categories[index].Key;
         switch (key)
         {
-            case "settings":
-                ContentFrame.Navigate(typeof(GameContentSettingsPage));
-                break;
-            case "mods":
-                ContentFrame.Navigate(typeof(GameContentFilesPage), new GameContentFilesRequest(
-                    GameContentKind.Mods,
-                    ShowConfigLink: true,
-                    Title: "修改",
-                    Hint: "管理 Mod 的启用状态与文件；需要调整 Mod 配置时，可前往「配置文件」页的完整配置编辑器。"));
-                break;
             case "export":
                 ContentFrame.Navigate(typeof(GameContentExportPage));
                 break;
@@ -128,7 +126,7 @@ public sealed partial class GameOptionsPage : Page
             case "modlist":
                 ContentFrame.Navigate(typeof(GameContentFilesPage), new GameContentFilesRequest(
                     GameContentKind.Mods,
-                    Title: "模组",
+                    ShowConfigLink: true, Title: "模组",
                     Hint: "mods 目录中的 Mod 文件：启用、禁用、打开文件位置或移入回收站。"));
                 break;
             case "resourcepacks":

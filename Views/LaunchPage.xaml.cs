@@ -14,17 +14,40 @@ public sealed partial class LaunchPage : Page
     private bool _readingRuntime;
     private int _javaRequest;
 
-    internal void FocusJava()
+    internal void FocusSetting(string section)
     {
+        if (section == "java") JavaDetails.IsExpanded = true;
+        if (section == "identity") IdentityExpander.IsExpanded = true;
+        Control? target = section switch
+        {
+            "java" => JavaInput,
+            "memory" => MemoryInput,
+            "fullscreen" => Fullscreen,
+            "size" => OverrideSize,
+            "proxy" => ProxyOnStart,
+            "identity" => IdentityExpander,
+            _ => null
+        };
+        if (target == null) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            JavaInput.StartBringIntoView();
-            JavaInput.Focus(FocusState.Programmatic);
+            target.StartBringIntoView();
+            target.Focus(FocusState.Programmatic);
         });
     }
 
+    private void RuntimeSaved()
+    {
+        RuntimeStatus.Text = "已保存 · 下次启动生效";
+        if (LaunchInfo.Message == _runtimeError) LaunchInfo.IsOpen = false;
+    }
+
+    private string? _runtimeError;
+
     private void RuntimeError(string message)
     {
+        _runtimeError = message;
+        RuntimeStatus.Text = "未保存";
         LaunchInfo.Severity = InfoBarSeverity.Error;
         LaunchInfo.Message = message;
         LaunchInfo.IsOpen = true;
@@ -49,7 +72,7 @@ public sealed partial class LaunchPage : Page
         try
         {
             ConfigStore.SetLaunchMemory(ConfigStore.ParseLaunchMemory(MemoryInput.Text));
-            MemoryText.Text = $"内存：{ConfigStore.Current.MemoryMb} MB";
+            RuntimeSaved();
             return true;
         }
         catch (Exception ex)
@@ -73,10 +96,7 @@ public sealed partial class LaunchPage : Page
             ConfigStore.SetLaunchOptions(new(Integer(InitialMemory.Value), OverrideSize.IsOn,
                 Integer(GameWidth.Value), Integer(GameHeight.Value), Fullscreen.IsOn, ExtraJvmBox.Text));
             GameWidth.IsEnabled = GameHeight.IsEnabled = OverrideSize.IsOn;
-            if (old == ConfigStore.Current.LaunchOptions()) return true;
-            LaunchInfo.Severity = InfoBarSeverity.Success;
-            LaunchInfo.Message = "已保存，将在下次启动游戏时生效。";
-            LaunchInfo.IsOpen = true;
+            if (old != ConfigStore.Current.LaunchOptions()) RuntimeSaved();
             return true;
         }
         catch (Exception ex)
@@ -92,6 +112,7 @@ public sealed partial class LaunchPage : Page
         try
         {
             ConfigStore.Update(c => { c.ProxyOnGameLaunch = ProxyOnStart.IsOn; c.MinimizeOnLaunch = MinimizeOnStart.IsOn; });
+            RuntimeSaved();
         }
         catch (Exception ex)
         {
@@ -127,12 +148,13 @@ public sealed partial class LaunchPage : Page
         try { ConfigStore.Update(c => c.GameJavaPath = path); }
         catch (Exception ex) { RuntimeError(ex.Message); return; }
         RefreshPage();
+        RuntimeSaved();
     }
 
     private async void ShowJava(MinecraftVersion? version, string path)
     {
         var request = ++_javaRequest;
-        JavaHint.Text = version == null ? "选择客户端后可检测 Java。" : "正在检测 Java…";
+        JavaSummary.Text = JavaHint.Text = version == null ? "选择客户端后可检测 Java。" : "正在检测 Java…";
         if (version == null) return;
         try
         {
@@ -143,11 +165,26 @@ public sealed partial class LaunchPage : Page
                     j.TryGetProperty("majorVersion", out var m) && m.TryGetInt32(out var value) ? value : null;
                 return Services.Diagnostics.JavaDiagnostics.Detect(version.Directory, version.Root, min, path, persist: false);
             });
-            if (request == _javaRequest)
-                JavaHint.Text = selection is { Available: true } ? $"{selection.Describe()} · {selection.Reason} · {selection.Path}"
-                    : selection?.Error ?? "未检测到合适的 Java，请手动选择。";
+            if (request != _javaRequest) return;
+            if (selection is { Available: true })
+            {
+                var mode = string.IsNullOrEmpty(path) ? "自动选择" : "手动指定";
+                JavaSummary.Text = $"{selection.Version} · {selection.Architecture} · {mode}";
+                JavaInput.Text = selection.Path;
+                JavaHint.Text = $"{selection.Source} · {selection.Reason}";
+            }
+            else
+            {
+                JavaSummary.Text = "未检测到兼容版本";
+                JavaHint.Text = selection?.Error ?? "请手动选择 Java。";
+            }
         }
-        catch (Exception ex) { if (request == _javaRequest) JavaHint.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            if (request != _javaRequest) return;
+            JavaSummary.Text = "检测失败";
+            JavaHint.Text = ex.Message;
+        }
     }
 
     public LaunchPage()
@@ -157,6 +194,7 @@ public sealed partial class LaunchPage : Page
         Loaded += (_, _) =>
         {
             _context.GameChanged += SyncLaunch;
+            if (!LaunchInfo.IsOpen) RuntimeStatus.Text = "自动保存";
             if (!_identityBuilt) { BuildIdentity(); _identityBuilt = true; }
             if (!_perfBuilt) { BuildPerformance(); _perfBuilt = true; }
             RefreshPage();
@@ -170,24 +208,10 @@ public sealed partial class LaunchPage : Page
     {
         var config = ConfigStore.Current;
         var account = PlayerAccountService.Current;
-        PlayerAvatar.Source = UiHelpers.LoadBitmap(_context.AvatarPath);
-        PlayerText.Text = "玩家：" + (account.LoggedIn ? account.Name : "未登录");
-        MemoryText.Text = "内存：" + config.MemoryMb + " MB";
+        var mode = account.Mode switch { "microsoft" => "正版", "thirdparty" => "第三方", _ => "离线" };
+        PlayerText.Text = account.LoggedIn ? $"游戏身份  {account.Name} · {mode}" : "游戏身份  未登录";
         _version = MinecraftLauncher.GetClientVersion(_context.State.ClientPath);
-        if (_version == null)
-        {
-            ClientNameText.Text = "未找到 SweetPotatoClient";
-            ClientIdText.Text = "客户端目录缺少 SweetPotatoClient.json 标识文件。";
-            SelectedVersionText.Text = "无法启动";
-            VersionTypeText.Text = "请先在「启动设置」安装整合包";
-        }
-        else
-        {
-            ClientNameText.Text = _version.Name;
-            ClientIdText.Text = _version.JsonId;
-            SelectedVersionText.Text = _version.Name;
-            VersionTypeText.Text = _version.JsonId;
-        }
+        SelectedVersionText.Text = _version?.Name ?? "未找到客户端，请先安装";
         _readingRuntime = true;
         try
         {
@@ -258,7 +282,7 @@ public sealed partial class LaunchPage : Page
     private void SyncLaunch()
     {
         var locked = _context.SessionActive;
-        IdentityOptions.IsEnabled = RuntimeOptions.IsEnabled = InstallAction.IsEnabled =
+        IdentityOptions.IsEnabled = InstallAction.IsEnabled = MemoryInput.IsEnabled = JavaDetails.IsEnabled =
             ProxyOnStart.IsEnabled = !locked;
         ExtraJvmBox.IsReadOnly = locked;
         InitialMemory.IsEnabled = OverrideSize.IsEnabled = Fullscreen.IsEnabled = !locked;

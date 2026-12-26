@@ -3,6 +3,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     NavigationCacheMode="Required">
+    <Page.Resources>
+        <Style x:Key="QuickPresenter" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+            <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}"/>
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+    </Page.Resources>
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
         <StackPanel x:Name="Surface" Padding="24,16,24,32" Spacing="12" MaxWidth="1360"
                     SizeChanged="SurfaceChanged">
@@ -82,13 +89,13 @@
                                 AutomationProperties.Name="查看本次运行详情" ToolTipService.ToolTip="查看本次运行详情"/>
                     </Grid>
                     <StackPanel x:Name="Actions" Grid.Row="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <Border Background="White" CornerRadius="10" RequestedTheme="Light">
+                        <Border Background="White" CornerRadius="10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="50"/>
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="Play" Grid.Column="0" Background="Transparent" Foreground="#103B78"
+                                <Button RequestedTheme="Light" x:Name="Play" Grid.Column="0" Background="Transparent" Foreground="#103B78"
                                         BorderThickness="0" MinHeight="44" Width="196" Padding="14,0,8,0" FontWeight="SemiBold"
                                         Click="PlayClicked" AutomationProperties.Name="游戏启动">
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
@@ -96,9 +103,17 @@
                                         <TextBlock x:Name="PlayText" MaxWidth="145" TextTrimming="CharacterEllipsis" Text="启动游戏" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
+                                <Border Grid.Column="1" HorizontalAlignment="Left" Width="1" Margin="0,9"
+                                        Background="#402B486B" IsHitTestVisible="False"/>
                                 <Button x:Name="GearButton" Grid.Column="1" Background="Transparent" Foreground="#103B78"
                                         BorderThickness="0" MinWidth="50" MinHeight="44" Padding="0"
                                         Click="GearClicked" AutomationProperties.Name="快捷设置" ToolTipService.ToolTip="快捷设置">
+                                    <Button.Resources>
+                                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#E4EDFA"/>
+                                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#CCDCF1"/>
+                                        <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#103B78"/>
+                                        <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#103B78"/>
+                                    </Button.Resources>
                                     <FontIcon Glyph="&#xE713;" FontSize="17"/>
                                 </Button>
                             </Grid>

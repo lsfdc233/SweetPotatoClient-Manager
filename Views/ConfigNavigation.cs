@@ -84,6 +84,7 @@ public sealed partial class GameSettingsPage
     {
         if (_saving || e.ClickedItem is not ConfigListItem { Entry: { } entry } item) return;
         if (FileList.ItemsSource != _directory) { JumpToSearchHit(item); return; }
+        ShowDirectory(false);
         if (item.Anchor is { } anchor)
         {
             if (anchor is Expander group) group.IsExpanded = true;
@@ -125,7 +126,7 @@ public sealed partial class GameSettingsPage
         FileList.ScrollIntoView(current);
     }
 
-    private void DirectoryLoaded(object sender, RoutedEventArgs e)
+    private void DirectoryLoaded(object sender, object e)
     {
         static ScrollViewer? Locate(DependencyObject element)
         {

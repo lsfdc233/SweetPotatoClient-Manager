@@ -28,7 +28,7 @@ public sealed partial class OverviewPage
 
     private void InitializeQuickSettings()
     {
-        var panel = new StackPanel { Spacing = 10, Width = 336 };
+        var panel = new StackPanel { Spacing = 10, Padding = new Thickness(16), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         panel.Children.Add(Label("快捷设置", 16, true));
 
         panel.Children.Add(Caption("游戏身份"));
@@ -93,15 +93,40 @@ public sealed partial class OverviewPage
         more.Click += (_, _) => { _quickFlyout?.Hide(); AppServices.Navigate("settings"); };
         panel.Children.Add(more);
 
-        _quickFlyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        var viewport = new ScrollViewer
+        {
+            Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        InputFocus.Attach(viewport, viewport);
+        // 让弹层宿主与内部控件一起跟随页面主题，避免继承首页横幅的固定主题。
+        void SyncQuickTheme()
+        {
+            GearButton.RequestedTheme = viewport.RequestedTheme = ActualTheme;
+            // 弹出层在独立的可视树里，宿主背景也需要切换到同一主题。
+            for (DependencyObject? node = viewport; node != null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+                if (node is FlyoutPresenter presenter) { presenter.RequestedTheme = ActualTheme; break; }
+        }
+        viewport.Loaded += (_, _) => SyncQuickTheme();
+        Loaded += (_, _) => SyncQuickTheme();
+        ActualThemeChanged += (_, _) => SyncQuickTheme();
+        _quickFlyout = new Flyout
+        {
+            Content = viewport, FlyoutPresenterStyle = (Style)Resources["QuickPresenter"],
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft
+        };
         _quickFlyout.Opening += (_, _) =>
         {
+            SyncQuickTheme();
+            viewport.Width = Math.Min(368, Math.Max(180, XamlRoot.Size.Width - 48));
+            viewport.MaxHeight = Math.Max(128, XamlRoot.Size.Height - 96);
+            viewport.ChangeView(null, 0, null, true);
             if (!_memorySaveFailed && !_identityPending) RefreshQuickSettings();
-            else _quickMemoryBox?.Focus(FocusState.Programmatic);
+            else if (_memorySaveFailed) _quickMemoryBox?.Focus(FocusState.Programmatic);
         };
         _quickFlyout.Opened += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(GameIdentity)) _quickIdentity.Focus(FocusState.Programmatic);
+            if (_identityPending || string.IsNullOrWhiteSpace(GameIdentity)) _quickIdentity.Focus(FocusState.Programmatic);
         };
         _quickFlyout.Closing += (_, _) =>
         {
