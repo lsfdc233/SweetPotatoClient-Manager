@@ -224,6 +224,22 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <StackPanel Spacing="5">
+                <Border Padding="12,8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="神秘红薯管理器" x:Name="ManagerTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="ManagerStatus" Style="{StaticResource Hint}" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                            <ProgressBar x:Name="ManagerProgress" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" x:Name="ManagerAction" Click="ManagerClicked" Content="检查新版" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" Content="详情与设置" Click="ManagerDetails" VerticalAlignment="Center"/>
+                    </Grid>
+                </Border>
                 <HyperlinkButton x:Name="BackButton" Content="← 返回更新和下载" Click="BackClicked" Visibility="Collapsed" Padding="0"/>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>

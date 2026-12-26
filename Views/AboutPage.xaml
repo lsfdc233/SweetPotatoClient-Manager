@@ -95,7 +95,7 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <TextBlock x:Name="UpdateInfoText" Text="尚未检查 Manager Release。" FontSize="12"
                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                        <Button Content="检查 Manager 更新" HorizontalAlignment="Left" Click="CheckUpdateClicked"/>
+                        <Button Content="打开更新和下载" HorizontalAlignment="Left" Click="CheckUpdateClicked"/>
                     </StackPanel>
                 </Border>
             </Grid>

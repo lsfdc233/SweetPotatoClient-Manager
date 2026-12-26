@@ -8,6 +8,22 @@ var folder = Directory.CreateTempSubdirectory("sp-test-");
 var root = folder.FullName;
 try
 {
+    if (args is ["--verify-release", var releases])
+    {
+        var index = Path.Combine(releases, ReleaseService.Index);
+        var signed = ReleaseService.Validate(await File.ReadAllBytesAsync(index),
+            await File.ReadAllBytesAsync(index + ".sig"), AppInfo.Version, true, [], ReleaseService.Key);
+        await ReleaseService.Verify(Path.Combine(releases, signed.Latest.FileName), signed.Latest, default);
+        Console.WriteLine("Verified signed release " + signed.Tag);
+        return;
+    }
+    if (args is ["--check-live-release"])
+    {
+        var signed = await ReleaseService.Discover(false, default);
+        if (signed.Tag != AppInfo.Version) throw new InvalidDataException("Unexpected release: " + signed.Tag);
+        Console.WriteLine("Verified live index " + signed.Tag);
+        return;
+    }
     if (args is ["--home-readonly", var clientRoot])
     {
         var liveStore = new UpdateStore(clientRoot);
@@ -78,6 +94,7 @@ try
         }
         return;
     }
+    await ManagerUpdateTests.Run(Path.Combine(root, "manager-update"), Check);
     ConfigDraftTests.Run(Path.Combine(root, "settings"), Check);
     await SettingsTests.Run(Path.Combine(root, "settings-tests"), Check);
     await SessionTests.Run(Path.Combine(root, "session-tests"), Check);
@@ -492,6 +509,7 @@ namespace SweetPotatoManager.Services
 {
     static class AppEnvironment
     {
+        public static string DataRoot => throw new InvalidOperationException("Use isolated storage");
         public static string LocalAppData => throw new InvalidOperationException("Use isolated storage");
         public static bool IsSweetPotatoClient(string path) => File.Exists(Path.Combine(path, "SweetPotatoClient.json"));
         public static string TempRoot => Path.GetTempPath();

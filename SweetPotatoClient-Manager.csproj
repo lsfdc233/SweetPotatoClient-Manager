@@ -8,6 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
@@ -18,10 +19,10 @@
     <LangVersion>latest</LangVersion>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>SweetPotato Manager</AssemblyName>
-    <Version>0.3.5</Version>
-    <FileVersion>0.3.5.0</FileVersion>
-    <AssemblyVersion>0.3.5.0</AssemblyVersion>
-    <InformationalVersion>v0.3.5-03520</InformationalVersion>
+    <Version>0.4.0</Version>
+    <FileVersion>0.4.0.0</FileVersion>
+    <AssemblyVersion>0.4.0.0</AssemblyVersion>
+    <InformationalVersion>v0.4.0-04026</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="1.8.251216001" />
@@ -32,6 +33,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.6584" />
     <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
   </ItemGroup>
@@ -45,7 +47,7 @@
   <ItemGroup>
     <Content Remove="dist\**" />
     <None Remove="dist\**" />
-    <Compile Remove="Tests\**" />
+    <Compile Remove="Tests\**;Native\Recovery.cs" />
     <Compile Remove="dist\**" />
     <EmbeddedResource Remove="dist\**" />
     <Content Remove="signing\**" />
@@ -55,4 +57,7 @@
     <None Remove="PCL-CE\**" />
     <EmbeddedResource Remove="PCL-CE\**" />
   </ItemGroup>
+  <Target Name="BuildRecovery" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="&quot;$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319\csc.exe&quot; /nologo /target:winexe /codepage:65001 /optimize+ /win32icon:icon.ico /out:&quot;$(TargetDir)Recovery.exe&quot; Native\Recovery.cs" />
+  </Target>
 </Project>

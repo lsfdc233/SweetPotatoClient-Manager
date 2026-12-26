@@ -7,15 +7,7 @@ namespace SweetPotatoManager.Views;
 
 public sealed partial class OverviewPage
 {
-    private async void CheckManagerClicked(object sender, RoutedEventArgs e)
-    {
-        await _context.CheckManagerAsync();
-        var manager = _context.State.Manager;
-        await UiHelpers.ShowAsync(XamlRoot, "Manager 更新",
-            string.IsNullOrWhiteSpace(manager.Error)
-                ? $"当前 {manager.CurrentVersion}\n云端 {manager.LatestTag}\n\n{manager.Body}"
-                : manager.Error);
-    }
+    private void CheckManagerClicked(object sender, RoutedEventArgs e) => AppServices.Navigate("client");
 
     private async void PlayerCardTapped(object sender, RoutedEventArgs e)
     {

@@ -27,3 +27,6 @@ signing/password.txt
 
 
 /SweetPotato Manager v*.exe
+
+# Local deployment notes
+/开发环境.md

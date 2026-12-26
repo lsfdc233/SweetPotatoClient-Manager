@@ -1,4 +1,4 @@
-name: Build Unsigned Portable
+name: Windows tests and Velopack
 
 on:
   push:
@@ -34,31 +34,24 @@ jobs:
         shell: pwsh
         run: dotnet run --project Tests/Updates.Tests.csproj -c Release
 
-      - name: Build unsigned portable ZIP
-        shell: pwsh
-        run: ./publish.ps1 -Zip
-
-      - name: Generate SHA-256
+      - name: Build and check unsigned Velopack assets
         shell: pwsh
         run: |
-          $zip = Get-ChildItem dist -Filter 'SweetPotatoClient-Manager-*.zip' | Select-Object -First 1
-          if (-not $zip) { throw 'Portable ZIP was not produced' }
-          $entries = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
-          try {
-            $names = $entries.Entries.FullName -replace '\\', '/'
-            foreach ($file in 'SweetPotato Manager.exe','Assets/spcm-tsnet.exe','Assets/spcm-tsnet.LICENSE.txt','legal/terms.html','legal/privacy.html') {
-              if ($names -notcontains $file) { throw "Missing portable file $file" }
-            }
-            if ($names -match '(^|/)(Config|signing)/|\.(pfx|key)$') { throw 'Unexpected local data in portable ZIP' }
-          } finally { $entries.Dispose() }
-          $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($zip.Name)" | Set-Content "$($zip.FullName).sha256" -Encoding ascii
+          dotnet tool install --tool-path "$env:RUNNER_TEMP/velo" vpk --version 1.2.161
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build-installer.ps1 -Unsigned -VpkPath "$env:RUNNER_TEMP/velo/vpk.exe" -Output "$PWD/dist/check"
+          if (Test-Path dist/check/releases.win-x64.json.sig) { throw 'Unexpected release signature' }
+          $feed = Get-Content dist/check/releases.win-x64.json -Raw | ConvertFrom-Json -AsHashtable
+          $pkg = $feed.Assets | Where-Object Type -eq Full
+          if ((Get-FileHash "dist/check/$($pkg.FileName)").Hash -ne $pkg.SHA256) { throw 'Bad package hash' }
+          if ($feed.SpcmTag -ne (Get-Content VERSION -Raw).Trim()) { throw 'Bad version' }
+          if (!(Test-Path dist/check/SPCM-win-x64-Setup.exe)) { throw 'Missing setup' }
 
       - name: Upload portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: SweetPotatoClient-Manager-portable-unsigned
           path: |
-            dist/SweetPotatoClient-Manager-*.zip
-            dist/SweetPotatoClient-Manager-*.zip.sha256
+            dist/check/SPCM-win-x64-Portable.zip
+            dist/check/SHA256SUMS
           if-no-files-found: error

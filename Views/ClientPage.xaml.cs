@@ -25,6 +25,8 @@ public sealed partial class ClientPage : Page
     public ClientPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => { _context.ManagerChanged += ShowManager; ShowManager(); };
+        Unloaded += (_, _) => _context.ManagerChanged -= ShowManager;
         Search.Edited += FiltersEdited;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>

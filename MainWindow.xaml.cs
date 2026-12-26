@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
         _context = new ManagerContext(DispatcherQueue);
         AppServices.Context = _context;
         _context.StateChanged += UpdateChrome;
+        _context.ManagerChanged += UpdateChrome;
         Activated += (_, e) =>
         {
             IsWindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
@@ -45,6 +46,7 @@ public sealed partial class MainWindow : Window
             if (choice == ContentDialogResult.Secondary) Navigate("launch");
             return choice == ContentDialogResult.Primary;
         };
+        _context.BeforeManagerRestart = () => _settingsPage?.ResolveDraftsAsync(RootGrid.XamlRoot, "更新管理器") ?? Task.FromResult(true);
         AppWindow.Closing += OnManagerClosing;
         _context.BeforeClientChange = () => _settingsPage?.ResolveDraftsAsync(RootGrid.XamlRoot, "切换客户端", refreshOnDiscard: true) ?? Task.FromResult(true);
         _context.AskProxyFailureAsync = async () =>
@@ -86,6 +88,13 @@ public sealed partial class MainWindow : Window
     private async void OnManagerClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (_exitConfirmed) return;
+        if (_context.InstallingManager) { args.Cancel = true; return; }
+        if (_context.ApplyOnExit && _context.ManagerReady && !_context.SessionActive && !_context.State.Busy)
+        {
+            args.Cancel = true;
+            await _context.InstallManagerAsync(false);
+            return;
+        }
         if (_settingsPage is { HasPendingChanges: true } settings && !_context.SessionActive)
         {
             args.Cancel = true;
@@ -145,7 +154,11 @@ public sealed partial class MainWindow : Window
             .FirstOrDefault(a => a.StartsWith("--client=", StringComparison.OrdinalIgnoreCase))
             ?.Substring("--client=".Length);
 
+        ManagerContext.ConfirmStartup();
+        if (!File.Exists(ConfigStore.ConfigFile) && Velopack.Locators.VelopackLocator.Current.CurrentlyInstalledVersion != null)
+            await OfferMigrationAsync();
         await _context.InitializeAsync(explicitClient);
+        if (ConfigStore.Current.AutoCheckManager) _ = _context.CheckManagerAsync(true);
         UpdateChrome();
 
         if (ConfigStore.IsNewConfig)
@@ -174,6 +187,40 @@ public sealed partial class MainWindow : Window
             await EnsureServerSessionAsync();
         }
         await _context.CheckReleaseAsync();
+    }
+
+    private async Task OfferMigrationAsync()
+    {
+        var root = Velopack.Locators.VelopackLocator.Current.RootAppDir!;
+        var oldPath = Microsoft.Win32.Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5A317F1C-F653-40C3-B14A-27042C98DA0F}_is1",
+            "InstallLocation", null) as string;
+        var found = new[] { root, oldPath, Path.Combine(AppEnvironment.LocalAppData, "SweetPotatoClient-Manager"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SweetPotato Manager") }
+            .OfType<string>().Where(p => Path.IsPathFullyQualified(p)).Select(p => Path.Combine(p, "Config"))
+            .FirstOrDefault(p => File.Exists(Path.Combine(p, "config.yaml")));
+        while (true)
+        {
+            var prompt = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot, Title = "接续旧版管理器",
+                Content = (found == null ? "可选择旧版安装目录或 Config 文件夹。" : "检测到旧配置：\n" + found) +
+                    "\n将复制设置、账号登录信息和首页布局，保留原文件和游戏实例。请仅导入自己的配置。便携版数据会随目录移动。",
+                PrimaryButtonText = found == null ? "选择旧版目录" : "导入此配置",
+                SecondaryButtonText = found == null ? "" : "选择其他目录", CloseButtonText = "全新配置"
+            };
+            var choice = await prompt.ShowAsync();
+            if (choice == ContentDialogResult.None) return;
+            try
+            {
+                var path = choice == ContentDialogResult.Primary && found != null ? found : await UiHelpers.PickFolderAsync();
+                if (path == null) continue;
+                if (!File.Exists(Path.Combine(path, "config.yaml"))) path = Path.Combine(path, "Config");
+                await Task.Run(() => ManagerMigration.Import(path, ConfigStore.ConfigDirectory));
+                return;
+            }
+            catch (Exception ex) { await UiHelpers.ShowAsync(RootGrid.XamlRoot, "导入失败，原配置未改动", ex.Message); }
+        }
     }
 
     private async Task ShowFirstRunSetupAsync()
@@ -707,7 +754,7 @@ public sealed partial class MainWindow : Window
         PanePlayerName.Text = string.IsNullOrWhiteSpace(_context.State.PlayerName)
             ? "未设置"
             : _context.State.PlayerName;
-        PaneVersion.Text = AppInfo.Version;
+        PaneVersion.Text = _context.ManagerReady ? "新版已就绪 · 更新和下载" : AppInfo.Version;
         CompactPlayer.DisplayName = _context.State.PlayerName;
         ToolTipService.SetToolTip(CompactPlayer, PanePlayerName.Text);
         var updates = _currentTag is "client" or "history";

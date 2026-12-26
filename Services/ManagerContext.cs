@@ -156,69 +156,6 @@ public sealed partial class ManagerContext
         }
     }
 
-    public async Task CheckManagerAsync()
-    {
-        State.Busy = true;
-        State.Phase = "检查 Manager 更新";
-        try
-        {
-            var snapshot = await ReleaseService.FetchLatestAsync();
-            State.Manager = snapshot;
-            if (!string.IsNullOrWhiteSpace(snapshot.Error)) AddLog(snapshot.Error);
-            else
-            {
-                AddLog($"Manager：当前 {snapshot.CurrentVersion}，云端 {snapshot.LatestTag}");
-                if (snapshot.UpdateAvailable)
-                {
-                    NotificationService.Show("发现 Manager 更新", $"{snapshot.CurrentVersion} → {snapshot.LatestTag}");
-                }
-            }
-        }
-        finally
-        {
-            State.Busy = false;
-            State.Phase = "就绪";
-        }
-    }
-
-    public async Task<bool> ApplyManagerUpdateAsync()
-    {
-        var snapshot = State.Manager;
-        if (!snapshot.UpdateAvailable) return false;
-        if (!snapshot.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-        {
-            AddLog("当前 Release 没有 WinUI 目录 zip，无法自动更新。");
-            return false;
-        }
-        State.Busy = true;
-        State.Phase = "下载 Manager";
-        NotificationService.Show("开始下载 Manager", snapshot.LatestTag);
-        try
-        {
-            var progress = new Progress<(long Done, long Total)>(p =>
-            {
-                var percent = p.Total > 0 ? (int)(p.Done * 100 / p.Total) : 0;
-                Progress(percent, "下载 Manager");
-            });
-            var ok = await ReleaseService.ApplyFolderUpdateAsync(snapshot, progress);
-            AddLog("更新助手已启动，Manager 即将退出。");
-            NotificationService.DownloadCompleted("Manager", snapshot.LatestTag);
-            await Task.Delay(700);
-            Application.Current.Exit();
-            return ok;
-        }
-        catch (Exception e)
-        {
-            AddLog("Manager 更新失败：" + e.Message);
-            NotificationService.UpdateFailed("Manager", e.Message);
-            return false;
-        }
-        finally
-        {
-            State.Busy = false;
-        }
-    }
-
     internal Func<Task<bool>>? BeforeClientChange { get; set; }
 
     public async Task<bool> InstallAsync(string target)

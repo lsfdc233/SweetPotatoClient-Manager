@@ -13,6 +13,9 @@ public sealed class AppConfig
     public string ClientPath { get; set; } = "";
     public string Repository { get; set; } = AppInfo.ClientRepositoryGit;
     public string Branch { get; set; } = "main";
+    public bool AutoCheckManager { get; set; } = true;
+    public bool AutoDownloadManager { get; set; } = true;
+    public bool PreviewManager { get; set; }
     public bool DeveloperMode { get; set; }
     public string LaunchVersion { get; set; } = "";
     public int MemoryMb { get; set; } = 4096;
@@ -59,64 +62,12 @@ public static class ConfigStore
         {
             lock (Sync)
             {
-                return _configDirectory ??= ResolveConfigDirectory();
+                return _configDirectory ??= Path.Combine(AppEnvironment.DataRoot, "Config");
             }
         }
     }
 
     public static string ConfigFile => Path.Combine(ConfigDirectory, "config.yaml");
-
-    /// <summary>
-    /// 便携目录可写时使用程序目录下的 Config；安装到 Program Files 等只读目录时
-    /// 自动回退到 %LOCALAPPDATA%\SweetPotatoClient-Manager\Config。
-    /// </summary>
-    private static string ResolveConfigDirectory()
-    {
-        var portable = Path.Combine(AppContext.BaseDirectory, "Config");
-        if (CanWriteDirectory(portable))
-        {
-            return portable;
-        }
-
-        var local = Path.Combine(AppEnvironment.LocalAppData, "SweetPotatoClient-Manager", "Config");
-        try
-        {
-            Directory.CreateDirectory(local);
-            var portableFile = Path.Combine(portable, "config.yaml");
-            var localFile = Path.Combine(local, "config.yaml");
-            if (File.Exists(portableFile) && !File.Exists(localFile))
-            {
-                File.Copy(portableFile, localFile);
-            }
-            return local;
-        }
-        catch
-        {
-            return portable;
-        }
-    }
-
-    private static bool CanWriteDirectory(string directory)
-    {
-        try
-        {
-            Directory.CreateDirectory(directory);
-            var probe = Path.Combine(directory, ".write-test-" + Guid.NewGuid().ToString("N"));
-            File.WriteAllText(probe, "1");
-            File.Delete(probe);
-            var config = Path.Combine(directory, "config.yaml");
-            if (File.Exists(config))
-            {
-                var attributes = File.GetAttributes(config);
-                if (attributes.HasFlag(FileAttributes.ReadOnly)) return false;
-            }
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
 
     public static AppConfig Current
     {

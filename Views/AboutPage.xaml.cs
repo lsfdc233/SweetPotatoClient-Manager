@@ -79,36 +79,7 @@ public sealed partial class AboutPage : Page
         }
     }
 
-    private async void CheckUpdateClicked(object sender, RoutedEventArgs e)
-    {
-        UpdateInfoText.Text = "正在检查主仓库、加速源和备用仓库...";
-        await _context.CheckManagerAsync();
-        var manager = _context.State.Manager;
-        if (!string.IsNullOrWhiteSpace(manager.Error))
-        {
-            UpdateInfoText.Text = manager.Error;
-            await UiHelpers.ShowAsync(XamlRoot, "检查更新失败", manager.Error);
-            return;
-        }
-        UpdateInfoText.Text =
-            $"当前 {manager.CurrentVersion}\n云端 {manager.LatestTag}\n资产：{manager.AssetName}";
-        if (!manager.UpdateAvailable)
-        {
-            await UiHelpers.ShowAsync(XamlRoot, "Manager 更新", "当前已是最新版本。");
-            return;
-        }
-
-        var apply = await UiHelpers.ConfirmAsync(
-            XamlRoot,
-            "发现 Manager 更新",
-            $"当前 {manager.CurrentVersion} → 云端 {manager.LatestTag}\n\n{manager.Body}\n\n" +
-            "将先尝试 GitHub 主仓库，再尝试 gh-proxy，最后尝试 Forgejo 备用。下载完成后程序会退出并由助手替换。",
-            "下载并更新");
-        if (apply)
-        {
-            await _context.ApplyManagerUpdateAsync();
-        }
-    }
+    private void CheckUpdateClicked(object sender, RoutedEventArgs e) => AppServices.Navigate("client");
 
     private static void OpenUrl(string url)
     {

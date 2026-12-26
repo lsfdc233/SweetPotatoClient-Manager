@@ -1,306 +1,176 @@
-using System.Diagnostics;
-using System.IO.Compression;
-using System.Net.Http;
 using System.Security.Cryptography;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Velopack;
+using Velopack.Logging;
+using Velopack.Sources;
 
 namespace SweetPotatoManager.Services;
 
-public static class ReleaseService
+// The hosts discover releases. Only a signed index can authorize a package.
+internal sealed class ReleaseService : Velopack.Sources.IUpdateSource
 {
-    private static readonly HttpClient Http = new()
+    internal const string Key = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqBlqsCWkg6eLZeU/KEI4l5jAdj66uGOC3CQqKy3NOqpak+r96vEW+81zR4F5dwufRlBwWvRGrPVb1ZdYfNKKMOcMpo2XuzlYWVtSqXuFrwGAeyLfR02pKw5vZfyvQXaLLSBnU0KX5lOWV27C2Kx4Ix9vMPce0SrSfhxZaE+LZ1zVGJibf8Qkqzao72GhWOwa2HhoQStFmeRffUY/AQo3tT03ISycVNbMUQMG/bo80Ny/xBPecuEs4XSAVPMosf7UHKXHDvHMVl0/YZ9iSYweVimegh+F5u5FJkTCaZ95mWmB58rfXAtqQex6V1tAa6b1G0Z5fSLOD/+UaOD8NG0jaxcxnFjE08tASUUcBj4Q3AelTIe64SjtiOU4hXK34MqEUQ5lMt1CCFnd69F/FZJpxhBOdF7U+bkFQtmJBFYNVPprlG14tyITcXqnm6D+r9trqjZjXAjSzVax/F/qEnTc6DOcTOSuQZ3a4wdeNK66qDkSkz1HPAa9f91c6LbGdUVZAgMBAAE=";
+    internal const string Id = "SPCM";
+    internal const string Index = "releases.win-x64.json";
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(12) };
+    static ReleaseService() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("SPCM/" + AppInfo.Version);
+    private readonly string[] _roots;
+    private readonly VelopackAssetFeed _feed;
+    public VelopackAsset Latest { get; }
+    public string Tag { get; }
+    public string? DeltaBase { get; private set; }
+    private Dictionary<string, string>? _inventory;
+    private ReleaseService(string tag, string[] roots, VelopackAssetFeed feed)
     {
-        Timeout = TimeSpan.FromMinutes(10),
-    };
+        Tag = tag;
+        _roots = roots;
+        _feed = feed;
+        Latest = feed.Assets.Single(a => a.Type == VelopackAssetType.Full);
+    }
 
-    private static readonly Regex VersionPattern =
-        new(@"^v?(\d+)\.(\d+)\.(\d+)(?:-(\d+))?.*$", RegexOptions.Compiled);
+    internal static ReleaseService Validate(byte[] bytes, byte[] signature, string tag, bool preview,
+        string[] roots, string publicKey)
+    {
+        using var rsa = RSA.Create();
+        rsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey), out _);
+        if (!rsa.VerifyData(bytes, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+            throw new InvalidDataException("版本索引签名无效");
+        using var json = JsonDocument.Parse(bytes);
+        if (json.RootElement.GetProperty("SpcmTag").GetString() != tag ||
+            !Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+-\d{5}(-preview\.\d+)?\z"))
+            throw new InvalidDataException("版本标识不匹配");
+        var feed = VelopackAssetFeed.FromJson(Encoding.UTF8.GetString(bytes));
+        var source = new ReleaseService(tag, roots, feed);
+        if (json.RootElement.TryGetProperty("SpcmFiles", out var files))
+            source._inventory = files.Deserialize<Dictionary<string, string>>();
+        if (json.RootElement.TryGetProperty("SpcmBase", out var previous))
+            source.DeltaBase = previous.GetString();
+        var version = source.Latest.Version;
+        if (version.IsPrerelease && !preview || version.ToString() != Regex.Replace(tag[1..], @"-\d{5}(?=-|$)", ""))
+            throw new InvalidDataException("更新通道或版本不匹配");
+        foreach (var a in feed.Assets)
+            if (a.PackageId != Id || a.Version != version || !Regex.IsMatch(a.FileName, @"^SPCM-[A-Za-z0-9.-]+\.nupkg\z")
+                || a.Size <= 0 || !Regex.IsMatch(a.SHA256, @"\A[0-9a-fA-F]{64}\z"))
+                throw new InvalidDataException("更新包元数据无效");
+        return source;
+    }
 
-    public static async Task<ManagerSnapshot> FetchLatestAsync(CancellationToken cancellationToken = default)
+    private static async Task<byte[]> Small(string url, CancellationToken ct)
+    {
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, ct);
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    internal static async Task<ReleaseService> Discover(bool preview, CancellationToken token)
     {
         var errors = new List<string>();
-
-        // 主仓库：GitHub。允许 GitHub API 被墙时通过 gh-proxy 再试一次。
-        foreach (var api in new[]
-                 {
-                     AppInfo.ManagerMainReleaseApi,
-                     AppInfo.GhProxyPrefix + AppInfo.ManagerMainReleaseApi,
-                 })
+        async Task<ReleaseService?> Read(string api, string site)
         {
             try
             {
-                var snapshot = await FetchFromApiAsync(api, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(snapshot.LatestTag))
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(25));
+                var ct = timeout.Token;
+                using var list = JsonDocument.Parse(await Small(preview ? api.Replace("/latest", "") : api, ct));
+                var releases = preview ? list.RootElement.EnumerateArray().ToArray() : new[] { list.RootElement };
+                var choices = new List<ReleaseService>();
+                foreach (var release in releases.Where(r => !r.GetProperty("draft").GetBoolean())
+                    .Where(r => r.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() == Index))
+                    .GroupBy(r => r.GetProperty("prerelease").GetBoolean()).Select(g => g.First()))
                 {
-                    await AttachBackupAssetAsync(snapshot, cancellationToken);
-                    return snapshot;
+                    var tag = release.GetProperty("tag_name").GetString()!;
+                    if (!Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+-\d{5}(-preview\.\d+)?\z")) continue;
+                    var root = site + "/releases/download/" + tag + "/";
+                    var data = await Small(root + Index, ct);
+                    var sig = await Small(root + Index + ".sig", ct);
+                    choices.Add(Validate(data, sig, tag, preview, [root], Key));
                 }
-                errors.Add("主仓库返回空 Release");
+                return choices.MaxBy(x => x.Latest.Version);
             }
-            catch (Exception e)
+            catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                errors.Add($"{api}：{e.Message}");
+                lock (errors) errors.Add(ex.Message);
+                return null;
             }
         }
-
-        // 备用仓库：Forgejo。
-        try
-        {
-            var fallback = await FetchFromApiAsync(AppInfo.ManagerBackupReleaseApi, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(fallback.LatestTag)) return fallback;
-            errors.Add("备用仓库返回空 Release");
-        }
-        catch (Exception e)
-        {
-            errors.Add("备用仓库：" + e.Message);
-        }
-
-        return new ManagerSnapshot
-        {
-            CurrentVersion = AppInfo.Version,
-            Error = string.Join(Environment.NewLine, errors),
-        };
+        var gh = AppInfo.ManagerMainRepo;
+        var sources = await Task.WhenAll(Read(AppInfo.ManagerMainReleaseApi, gh),
+            Read(AppInfo.ManagerBackupReleaseApi, AppInfo.ManagerRepo[..^4]));
+        if (sources[0] == null)
+            sources[0] = await Read(AppInfo.GhProxyPrefix + AppInfo.ManagerMainReleaseApi, AppInfo.GhProxyPrefix + gh);
+        token.ThrowIfCancellationRequested();
+        var best = sources.OfType<ReleaseService>().MaxBy(x => x.Latest.Version)
+            ?? throw new IOException("无法获取已签名的版本索引。" + errors.FirstOrDefault());
+        var roots = sources.OfType<ReleaseService>().Where(x => x.Tag == best.Tag && x.Latest.SHA256 == best.Latest.SHA256)
+            .SelectMany(x => x._roots).ToList();
+        if (roots[0].StartsWith(gh, StringComparison.Ordinal)) roots.Add(AppInfo.GhProxyPrefix + roots[0]);
+        return new(best.Tag, roots.ToArray(), best._feed) { _inventory = best._inventory, DeltaBase = best.DeltaBase };
     }
 
-    private static async Task<ManagerSnapshot> FetchFromApiAsync(string api, CancellationToken ct)
+    public Task<VelopackAssetFeed> GetReleaseFeed(IVelopackLogger logger, string? appId, string? channel,
+        Guid? stagingId, VelopackAsset? latestLocalRelease) => Task.FromResult(_feed);
+
+    internal static async Task Verify(string path, VelopackAsset asset, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, api);
-        request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.UserAgent.ParseAdd("SweetPotatoClient-Manager/0.2");
-        using var response = await Http.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new IOException($"Release 接口 HTTP {(int)response.StatusCode}");
-        }
-
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = json.RootElement;
-        var tag = root.TryGetProperty("tag_name", out var tagNode) ? tagNode.GetString() ?? "" : "";
-        var body = root.TryGetProperty("body", out var bodyNode) ? bodyNode.GetString() ?? "" : "";
-
-        string assetName = "", assetUrl = "", sha = "";
-        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-        {
-            var list = assets.EnumerateArray().Select(a =>
-            {
-                var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                var url = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() ?? "" : "";
-                return (Name: name, Url: url);
-            }).ToList();
-
-            var zip = list.FirstOrDefault(a =>
-                a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
-                a.Name.Contains("manager", StringComparison.OrdinalIgnoreCase));
-            var exe = list.FirstOrDefault(a =>
-                a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                (a.Name.Contains("manager", StringComparison.OrdinalIgnoreCase) ||
-                 a.Name.Contains("update", StringComparison.OrdinalIgnoreCase)));
-            var selected = zip.Name != null ? zip : exe;
-            assetName = selected.Name ?? "";
-            assetUrl = selected.Url ?? "";
-
-            var shaAsset = list.FirstOrDefault(a =>
-                a.Name.Equals(assetName + ".sha256", StringComparison.OrdinalIgnoreCase));
-            if (shaAsset.Url != null)
-            {
-                try
-                {
-                    var text = await Http.GetStringAsync(shaAsset.Url, ct);
-                    sha = ParseSha256(text);
-                }
-                catch
-                {
-                    // SHA 资产不是必需，但存在时尽量读取
-                }
-            }
-        }
-
-        var snapshot = new ManagerSnapshot
-        {
-            CurrentVersion = AppInfo.Version,
-            LatestTag = tag,
-            Body = body,
-            AssetName = assetName,
-            AssetUrl = assetUrl,
-            Sha256 = sha,
-            UpdateAvailable = IsNewer(tag, AppInfo.Version),
-        };
-        if (!string.IsNullOrWhiteSpace(assetUrl))
-        {
-            snapshot.AssetUrls.Add(assetUrl);
-            snapshot.AssetUrls.Add(AppInfo.GhProxyPrefix + assetUrl);
-        }
-        return snapshot;
+        await using var file = File.OpenRead(path);
+        if (file.Length != asset.Size || !Convert.ToHexString(await SHA256.HashDataAsync(file, ct))
+            .Equals(asset.SHA256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("更新包 SHA-256 校验失败");
     }
 
-    /// <summary>主仓库检查成功后，再补一个备用仓库同 tag 的资产候选。</summary>
-    private static async Task AttachBackupAssetAsync(ManagerSnapshot snapshot, CancellationToken ct)
+    // A delta reconstruction has different ZIP metadata. Accept only the exact signed file set.
+    internal async Task VerifyStaged(string path, CancellationToken ct)
     {
-        try
+        try { await Verify(path, Latest, ct); return; }
+        catch (InvalidDataException) when (_inventory is { Count: > 0 }) { }
+        var remaining = new Dictionary<string, string>(_inventory, StringComparer.Ordinal);
+        using var zip = ZipFile.OpenRead(path);
+        foreach (var entry in zip.Entries)
         {
-            var backup = await FetchFromApiAsync(AppInfo.ManagerBackupReleaseApi, ct);
-            if (!string.Equals(backup.LatestTag, snapshot.LatestTag, StringComparison.OrdinalIgnoreCase))
+            ct.ThrowIfCancellationRequested();
+            if (entry.Name.Length == 0 && entry.Length == 0) continue;
+            if (!remaining.Remove(entry.FullName.Replace('\\', '/'), out var expected))
+                throw new InvalidDataException("重建包文件列表不匹配");
+            await using var stream = entry.Open();
+            if (Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)) != expected)
+                throw new InvalidDataException("重建包文件校验失败");
+        }
+        if (remaining.Count != 0) throw new InvalidDataException("重建包存在缺失文件");
+    }
+
+    public async Task DownloadReleaseEntry(IVelopackLogger logger, VelopackAsset asset, string localFile,
+        Action<int> progress, CancellationToken cancelToken)
+    {
+        Exception? error = null;
+        foreach (var root in _roots)
+        {
+            try
+            {
+                using var response = await Http.GetAsync(root + asset.FileName, HttpCompletionOption.ResponseHeadersRead, cancelToken);
+                response.EnsureSuccessStatusCode();
+                await using var input = await response.Content.ReadAsStreamAsync(cancelToken);
+                await using (var output = File.Create(localFile))
+                {
+                    byte[] buffer = new byte[81920];
+                    int last = -1;
+                    while (await input.ReadAsync(buffer, cancelToken) is int count && count > 0)
+                    {
+                        if (output.Position + count > asset.Size) throw new InvalidDataException("超出更新包声明大小");
+                        await output.WriteAsync(buffer.AsMemory(0, count), cancelToken);
+                        int percent = (int)(output.Position * 100 / asset.Size);
+                        if (last != percent) progress(last = percent);
+                    }
+                }
+                await Verify(localFile, asset, cancelToken);
                 return;
-            if (string.IsNullOrWhiteSpace(backup.AssetUrl)) return;
-            if (!snapshot.AssetUrls.Contains(backup.AssetUrl))
-                snapshot.AssetUrls.Add(backup.AssetUrl);
-        }
-        catch
-        {
-            // 备用仓库不可用时保持主仓库候选
-        }
-    }
-
-    public static async Task<string> DownloadAsync(
-        string url,
-        string target,
-        IProgress<(long Done, long Total)>? progress,
-        CancellationToken cancellationToken = default)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(target) ?? AppEnvironment.TempRoot);
-        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new IOException($"下载失败：HTTP {(int)response.StatusCode}");
-        }
-        var total = response.Content.Headers.ContentLength ?? -1;
-        await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await using var output = File.Create(target);
-        using var sha = SHA256.Create();
-        var buffer = new byte[64 * 1024];
-        long done = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
-        {
-            await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            sha.TransformBlock(buffer, 0, read, null, 0);
-            done += read;
-            progress?.Report((done, total));
-        }
-        sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        return Convert.ToHexString(sha.Hash ?? Array.Empty<byte>()).ToLowerInvariant();
-    }
-
-    public static string Sha256(string path)
-    {
-        using var stream = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-    }
-
-    public static string ParseSha256(string text)
-    {
-        var match = Regex.Match(text, @"\b([0-9a-fA-F]{64})\b");
-        return match.Success ? match.Groups[1].Value.ToLowerInvariant() : "";
-    }
-
-    public static bool IsNewer(string candidate, string current) => Compare(candidate, current) > 0;
-
-    public static int Compare(string left, string right)
-    {
-        static int[] Parse(string value)
-        {
-            var match = VersionPattern.Match(value ?? "");
-            if (!match.Success) return new[] { 0, 0, 0, 0 };
-            return new[]
-            {
-                int.Parse(match.Groups[1].Value),
-                int.Parse(match.Groups[2].Value),
-                int.Parse(match.Groups[3].Value),
-                match.Groups[4].Success ? int.Parse(match.Groups[4].Value) : 0,
-            };
-        }
-        var a = Parse(left);
-        var b = Parse(right);
-        for (var i = 0; i < 4; i++)
-        {
-            if (a[i] != b[i]) return a[i].CompareTo(b[i]);
-        }
-        return 0;
-    }
-
-    /// <summary>
-    /// 尝试主仓库直连、gh-proxy 加速、备用仓库；失败自动切换下一个 URL。
-    /// </summary>
-    public static async Task<bool> ApplyFolderUpdateAsync(
-        ManagerSnapshot snapshot,
-        IProgress<(long Done, long Total)>? progress,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(snapshot.AssetName) ||
-            !snapshot.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("当前 Release 没有 WinUI 目录 zip 资产，无法自动更新。");
-        }
-
-        Directory.CreateDirectory(AppEnvironment.TempRoot);
-        var zip = Path.Combine(AppEnvironment.TempRoot, snapshot.AssetName);
-        IEnumerable<string> urls = snapshot.AssetUrls.Count > 0
-            ? snapshot.AssetUrls
-            : new[] { snapshot.AssetUrl };
-        Exception? last = null;
-        foreach (var url in urls.Where(u => !string.IsNullOrWhiteSpace(u)))
-        {
-            try
-            {
-                if (File.Exists(zip)) File.Delete(zip);
-                AppEnvironment.Log("Manager 更新下载：" + url);
-                var hash = await DownloadAsync(url, zip, progress, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(snapshot.Sha256) &&
-                    !hash.Equals(snapshot.Sha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Delete(zip);
-                    throw new InvalidOperationException("SHA-256 校验失败。");
-                }
-                if (InstallZip(zip, snapshot.LatestTag)) return true;
             }
-            catch (Exception e)
-            {
-                last = e;
-                AppEnvironment.Log("Manager 更新源失败：" + url + "：" + e.Message);
-            }
+            catch (Exception ex) when (!cancelToken.IsCancellationRequested) { error = ex; }
         }
-
-        throw new IOException("所有 Manager 更新源均失败：" + (last?.Message ?? "无可用 URL"));
-    }
-
-    private static bool InstallZip(string zip, string tag)
-    {
-        var staging = Path.Combine(AppEnvironment.TempRoot, "extract-" + Guid.NewGuid().ToString("N"));
-        ZipFile.ExtractToDirectory(zip, staging, true);
-        var extractedExe = Path.Combine(staging, "SweetPotato Manager.exe");
-        if (!File.Exists(extractedExe))
-        {
-            throw new InvalidOperationException("更新 zip 根目录缺少 SweetPotato Manager.exe。");
-        }
-
-        var currentExe = AppEnvironment.SelfExe;
-        var currentDir = Path.GetDirectoryName(currentExe) ?? AppContext.BaseDirectory;
-        var script = Path.Combine(AppEnvironment.TempRoot, "apply-winui-update.ps1");
-        var pid = Environment.ProcessId;
-        var log = AppEnvironment.LogPath;
-        File.WriteAllText(script, $$"""
-            $ErrorActionPreference = 'Stop'
-            Start-Sleep -Milliseconds 700
-            try {
-                Wait-Process -Id {{pid}} -Timeout 120 -ErrorAction SilentlyContinue
-                Start-Sleep -Milliseconds 300
-                robocopy "{{staging}}" "{{currentDir}}" /MIR /XD "{{currentDir}}\Config" /NFL /NDL /NJH /NJS /NC /NS | Out-Null
-                Start-Process -FilePath "{{currentExe}}" -WorkingDirectory "{{currentDir}}"
-                Add-Content -LiteralPath "{{log}}" -Value "[{{DateTime.Now:yyyy-MM-dd HH:mm:ss}}] WinUI update applied: {{tag}}"
-            } catch {
-                Add-Content -LiteralPath "{{log}}" -Value "[{{DateTime.Now:yyyy-MM-dd HH:mm:ss}}] WinUI update failed: $_"
-            }
-            """, Encoding.UTF8);
-
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        });
-        return true;
+        throw new IOException("下载失败，请重试。", error);
     }
 }

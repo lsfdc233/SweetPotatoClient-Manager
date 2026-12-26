@@ -90,10 +90,9 @@ v0.2.5-02500
 | `VERSION` | 完整版本 |
 | `Services/Models.cs` | `AppInfo.Version` |
 | `SweetPotatoClient-Manager.csproj` | `InformationalVersion`、`Version`、`FileVersion`、`AssemblyVersion` |
-| `publish.ps1` | `--Zip` 输出文件名 |
-| `SweetPotatoClient-Manager.iss` | `#define MyAppVersion`（由 `build-installer.ps1` 自动同步） |
+| `docs/releases/<tag>.md` | 对外更新日志 |
 
-`build-installer.ps1` 当前只自动同步 Inno 版本。`AppInfo.Version`、csproj 和 zip 名称仍需随版本手工修改；**不要**用全局字符串替换 `030xx`/`022xx`，历史上曾误替换掉 NuGet 包版本。
+Velopack 使用递增的 SemVer，打包流程见 [管理器更新](manager-update.md)。
 
 ### 3.3 Tag
 
@@ -237,7 +236,7 @@ https://gh-proxy.com/
 - 贡献者从 GitHub 主仓库拉取；Forgejo 是镜像/备用。
 - GitHub 仓库必须使用 **SHA-1** 对象格式；SHA-1 与 SHA-256 仓库不能互推。
 - 发布时需同时推送 `main` 和 tag 到 `origin`（Forgejo）与 `gh`（GitHub）。
-- Manager 自更新 Release 必须上传目录 zip；安装包文件名应包含版本。
+- Manager 双源 Release 使用同一份签名索引、完整包、可选差分包及安装、便携制品。
 
 ### 4.9 SweetPotato 登录服务器
 
@@ -263,53 +262,9 @@ https://gh-proxy.com/
 
 ## 5. 构建与安装包
 
-### 5.1 环境
+### 5.1 环境、构建目录与安装包
 
-- .NET SDK 10
-- Windows App SDK 1.8
-- Inno Setup 7：
-
-```text
-D:\lsfdc\IDE\Inno Setup 7\ISCC.exe
-```
-
-- Windows SDK `signtool.exe`
-
-### 5.2 构建目录
-
-```powershell
-.\publish.ps1
-```
-
-输出：
-
-```text
-dist\SweetPotatoClient-Manager\
-```
-
-- `WindowsAppSDKSelfContained=true`
-- `SelfContained=true`
-- 不要把 `dist`/`signing` 再打进构建输出（csproj 已 Remove）。
-
-### 5.3 安装包
-
-```powershell
-.\build-installer.ps1
-```
-
-此脚本必须保持以下顺序：
-
-```text
-同步 Inno 版本
-→ publish
-→ 签名应用 exe
-→ Inno 编译
-→ 签名安装 exe
-```
-
-- Inno `[Files]` 必须保持目录通配，不能回退到逐文件清单。
-- `SetupIconFile` 和 `ApplicationIcon` 都使用 `icon.ico`。
-- 自包含运行时后，不得再要求用户安装 Windows App Runtime 1.8。
+参见 [Velopack 构建与发布](manager-update.md)。旧 Inno 脚本和目录 ZIP 不再用作正式发布入口。
 
 ### 5.4 证书
 
@@ -339,9 +294,8 @@ dist\SweetPotatoClient-Manager\
    - PCL 配置回锁
 10. 通知注册日志出现，关键动作能弹出原生通知。
 11. 安装版（Program Files）配置写入 `%LOCALAPPDATA%`，首页/工具页可正常打开。
-12. Inno 安装/卸载正常；输出文件名为 `神秘红薯管理器 v{版本}.exe`；安装后 exe 签名有效。
-12.1 GitHub/Forgejo main 与 tag 均已推送；Release 已上传安装包和自更新 zip。
-13. 检查 `git status` 无构建产物/证书泄露。
+12. 验证 Velopack 安装版与便携版、升级与恢复、双源索引签名及制品一致性。
+
 ## 7. 文档规则
 
 - 当前版本文档放在 `docs/`：

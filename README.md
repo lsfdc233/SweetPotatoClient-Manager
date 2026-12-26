@@ -8,6 +8,14 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 >
 > 建议先复制一份游戏实例进行试用。旧版管理器无法识别部分更新的状态，请避免在同一实例交替使用两个版本。
 
+## 安装与升级
+
+从 [GitHub](https://github.com/lsfdc233/SweetPotatoClient-Manager/releases/latest) 或 [Forgejo](https://git.lsfstudio.top:21619/LiSFeDCo/SweetPotatoClient-Updater/releases) 下载。安装版运行 **SPCM-win-x64-Setup.exe**。便携版把 **SPCM-win-x64-Portable.zip** 解压到新的空目录，运行根目录的「神秘红薯管理器.exe」。
+
+首次从 03520 等旧版迁移时，请先退出旧管理器。确认检测到的配置或选择旧版文件夹，保留旧目录直至确认新版正常。不要把便携包覆盖到旧版或游戏目录。详见 [04026 更新说明](docs/releases/v0.4.0-04026.md)。
+
+「更新和下载」可独立检查管理器新版、查看说明、取消下载、选择重启安装或本次退出时安装。默认启动检查及后台下载，默认不接收预览版。未选择游戏实例时仍可使用。
+
 ## 快速上手
 
 1. 在「安装」选择已有的 SweetPotatoClient 实例，或首次安装完整整合包。
@@ -52,17 +60,7 @@ SweetPotatoClient 的 Windows 原生 Manager，WinUI 3 / C#/.NET。
 - 客户端目录
 - **开发人员模式**复选框（写入配置）
 
-配置写入：
-
-```text
-Config/config.yaml
-```
-
-安装到 `Program Files` 时回退：
-
-```text
-%LOCALAPPDATA%\SweetPotatoClient-Manager\Config\config.yaml
-```
+安装版数据保存在 `%LOCALAPPDATA%\SweetPotatoClient-Manager\Data`，便携版保存在根目录 `Data`。配置为其中的 `Config/config.yaml`。请保护整个数据目录，账号文件可能包含登录凭据。
 
 ## 客户端识别
 
@@ -153,29 +151,9 @@ dotnet run --project Tests/Updates.Tests.csproj -c Release
 
 运行 `bin/Release/net10.0-windows10.0.19041.0/win-x64/SweetPotato Manager.exe` 即可试用。测试使用临时实例和模拟下载源，窗口测试需要可用的 Windows 桌面。向 `main` 提交或发起 PR 时，CI 先运行回归，再检查未签名便携 ZIP 的程序、代理组件、许可和隐私文件，并生成 SHA-256。此流程不会创建 Release。
 
-## 打包正式安装程序
+## 构建 Velopack 发行包
 
-```powershell
-.\build-installer.ps1
-```
-
-脚本自动：
-
-1. 读取 `VERSION`
-2. 同步 Inno `MyAppVersion`
-3. 构建自包含程序目录
-4. 签名 exe
-5. 生成 Manager 自更新目录 zip
-6. Inno Setup 7 编译
-7. 签名安装包
-
-输出示例：
-
-```text
-神秘红薯管理器 <VERSION>.exe
-```
-
-安装包文件名由版本号动态生成。
+使用 PowerShell 7.4+、.NET 10 SDK 和 Windows SDK。先运行 `dotnet tool install --global vpk --version 1.2.161`，再运行 `./build-installer.ps1 -Unsigned` 测试打包。正式签名、差分基包、发布与恢复步骤见 [管理器更新](docs/manager-update.md)。
 
 ## 文档
 

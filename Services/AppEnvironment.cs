@@ -5,7 +5,14 @@ public static class AppEnvironment
     public static string LocalAppData =>
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
-    public static string DataRoot => Path.Combine(LocalAppData, "SweetPotatoClient-Manager");
+    public static string DataRoot { get; } = ResolveDataRoot();
+    private static string ResolveDataRoot()
+    {
+        var locator = Velopack.Locators.VelopackLocator.Current;
+        if (locator.CurrentlyInstalledVersion == null) return AppContext.BaseDirectory;
+        return locator.IsPortable ? Path.Combine(locator.RootAppDir!, "Data")
+            : Path.Combine(LocalAppData, "SweetPotatoClient-Manager", "Data");
+    }
     public static string TempRoot => Path.Combine(DataRoot, "temp");
     public static string OptionsBackupDir => Path.Combine(DataRoot, "options-backup");
     public static string LogPath => Path.Combine(DataRoot, "manager.log");

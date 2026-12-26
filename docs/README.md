@@ -2,7 +2,7 @@
 
 本目录是 **SweetPotatoClient-Manager**（WinUI 3 / C# 原生管理器）的当前技术文档、更新日志和开发规则。
 
-> 当前版本：`v0.3.5-03520`
+> 当前版本：`v0.4.0-04026`
 > 代码基线：`main`，版本号以 `VERSION` 为准。
 > 最后整理：2026-12-18
 
@@ -32,7 +32,7 @@ SweetPotatoClient 的 Windows 原生管理器，负责：
 - 在 `version.txt` 缺失/损坏时从上游恢复
 - 更新 Manager 自身
 - 通过 Windows 原生通知报告关键操作
-- 通过 Inno Setup 生成已签名安装包
+- 通过 Velopack 生成安装版、便携版和自更新包
 
 当前实现的核心边界：
 
@@ -75,82 +75,11 @@ SweetPotatoClient 的 Windows 原生管理器，负责：
 
 ## 3. 当前版本与产物
 
-| 项目 | 值 |
-|---|---|
-| 当前版本 | `v0.2.5-02500` |
-| 程序目标 | `net10.0-windows10.0.19041.0`，WinUI 3 |
-| 最低系统 | Windows 10 1809+，x64 |
-| .NET | 自包含 |
-| Windows App SDK | 1.8，自包含 |
-| 应用目录 | 约 217.04 MB / 523 文件 |
-| 安装包 | `神秘红薯管理器 v0.2.5-02500.exe`，约 60.81 MB |
-| 安装目录 | `C:\Program Files\神秘红薯管理器`（默认） |
-| 签名 | 自签名证书 `CN=LiSFeDCo_`，应用 exe 与安装包均签名 |
-
-### 为什么 v0.2.2-02202 变大
-
-`v0.2.2-02201` 是 framework-dependent Windows App SDK，缺少运行时的用户会看到：
-
-```text
-Required components of the Windows App Runtime are missing
-```
-
-`v0.2.2-02202` 将 `WindowsAppSDKSelfContained` 设为 `true`，Windows App SDK 运行时随程序目录分发，因此安装包从约 33.8 MB 增大到约 60.81 MB；`v0.2.5-02500` 保持自包含。
+[04026 变更与安装说明](releases/v0.4.0-04026.md) · [更新、迁移及双源发布](manager-update.md)
 
 ## 4. 快速入口
 
-### 运行
-
-```text
-dist\SweetPotatoClient-Manager\SweetPotato Manager.exe
-```
-
-或已安装后的：
-
-```text
-C:\Program Files\神秘红薯管理器\SweetPotato Manager.exe
-```
-
-### 构建程序目录
-
-```powershell
-.\publish.ps1
-```
-
-### 构建并签名安装包
-
-```powershell
-.\build-installer.ps1
-```
-
-前置：
-
-- Inno Setup 7：`D:\lsfdc\IDE\Inno Setup 7\ISCC.exe`
-- Windows SDK `signtool.exe`
-- `signing/` 下的自签名 PFX（首次构建自动生成）
-
-### 配置文件
-
-便携/可写目录：
-
-```text
-Config\config.yaml
-```
-
-安装到只读目录：
-
-```text
-%LOCALAPPDATA%\SweetPotatoClient-Manager\Config\config.yaml
-```
-
-### 数据与日志
-
-```text
-%LOCALAPPDATA%\SweetPotatoClient-Manager\
-├─ manager.log
-├─ temp\
-└─ options-backup\
-```
+[运行与开发](../README.md) · [技术说明](technical.md) · [交接记录](handoff.md)
 
 ## 5. 源码地图
 
@@ -179,7 +108,7 @@ Config\config.yaml
 | `Services/NotificationService.cs` | Windows 原生通知 |
 | `Services/PlayerService.cs` | 玩家名、Mojang 头像 |
 | `Services/PclService.cs` | PCL 配置只读锁、options 备份 |
-| `SweetPotatoClient-Manager.iss` | Inno Setup 7 安装脚本 |
+| `SweetPotatoClient-Manager.iss` | 旧版 Inno 历史脚本 |
 | `build-installer.ps1` | 版本同步、构建、签名、打包 |
 | `signing/` | 自签名证书创建/签名脚本，敏感文件被忽略 |
 

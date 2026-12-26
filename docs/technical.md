@@ -4,7 +4,7 @@
 
 历史时间线由 `UpdateEngine.Timeline` 读取当前实例，先归并运行与操作，再由 `HistoryTimeline.Filter` 筛选。组合按内容与受管基线复用，操作保留独立时间和来源。写入后核验结果随事务日志保存，`installed.json` 仍是提交标记。中断后可重放历史记录发布，浏览时间线不会自行执行恢复。
 
-> 适用：SweetPotatoClient-Manager `v0.3.5-03520`
+> 适用：SweetPotatoClient-Manager `v0.4.0-04026`
 > 代码基线：`main`，版本号以 `VERSION` 为准。
 > 旧版（≤ `v0.0.7-00731`）请看 [old-version/technical.md](old-version/technical.md)，不要混用。
 
@@ -206,21 +206,9 @@ proxyPreferEmbedded: false
 
 旧 `SweetPotatoClient_*` 环境变量只用于迁移读取，迁移后删除，不再写入。
 
-### 4.2 可写目录回退
+### 4.2 配置路径
 
-`ConfigStore.ResolveConfigDirectory()`：
-
-1. 尝试 `AppContext.BaseDirectory\Config`。
-2. 写随机探针；失败或配置只读 → 视为不可写。
-3. 回退：
-
-```text
-%LOCALAPPDATA%\SweetPotatoClient-Manager\Config
-```
-
-4. 便携目录已有 config 且本地没有时复制。
-
-这是为了修复 `C:\Program Files` 安装版保存玩家名/路径页失败。
+首次启动可导入旧配置。安装版以本地应用数据目录中的 SweetPotatoClient-Manager/Data 为根，便携版以根目录的 Data 为根。用户配置位于 Config 子目录。
 
 ### 4.3 首次启动设置
 
@@ -558,51 +546,7 @@ version.txt 缺失/为空/不是 40 位 SHA
 
 ## 10. Manager 自更新
 
-`ReleaseService.FetchLatestAsync` 按顺序检查：
-
-```text
-1. GitHub 主仓库 Release API
-2. gh-proxy 代理后的主仓库 Release API
-3. Forgejo 备用仓库 Release API
-```
-
-主仓库：
-
-```text
-https://github.com/lsfdc233/SweetPotatoClient-Manager
-```
-
-资产下载顺序：
-
-```text
-主仓库资产
-→ gh-proxy + 主仓库资产
-→ 备用仓库同名 Release 资产
-```
-
-选择：
-
-1. `.zip` 且文件名含 `manager`
-2. 否则 `.exe` 且含 `manager` 或 `update`
-3. 同名 `.sha256` 存在时读取哈希
-
-版本比较支持 `v?major.minor.patch(-build)?`。
-
-`ApplyFolderUpdateAsync` 只接受目录 zip；写 PowerShell 助手：
-
-```powershell
-Wait-Process -Id <pid>
-robocopy "<staging>" "<currentDir>" /MIR /XD "<currentDir>\Config"
-Start-Process "<currentExe>" -WorkingDirectory "<currentDir>"
-```
-
-`build-installer.ps1` 会在签名应用后自动生成：
-
-```text
-dist\SweetPotatoClient-Manager-v0.2.5-02500.zip
-```
-
-该 zip 与安装包已发布到 GitHub Release `v0.2.5-02500`；Forgejo 备用 Release 也包含同一 zip。ReleaseService 的目录 zip 和 sha256 规则可直接使用。
+管理器使用 Velopack。签名索引、下载校验、应用与恢复由 ReleaseService、ManagerUpdates 和 Recovery.exe 负责。详见 [更新与迁移](manager-update.md)。
 
 ## 11. Windows 原生通知
 
@@ -662,14 +606,7 @@ new AppNotificationBuilder().AddText(title).AddText(message).BuildNotification()
 
 ## 14. 数据路径与日志
 
-```text
-%LOCALAPPDATA%\SweetPotatoClient-Manager\
-├─ manager.log
-├─ temp\
-│  ├─ git-<guid>\
-│  └─ apply-winui-update.ps1
-└─ options-backup\
-```
+数据根目录见 4.2，包含 manager.log、temp、Config、options-backup 等。
 
 客户端内：
 
@@ -682,62 +619,7 @@ version.txt
 
 ## 15. 安装包与构建
 
-### 15.1 publish
-
-`publish.ps1`：
-
-```powershell
-dotnet build -c Release -r win-x64
-robocopy bin\...\win-x64 dist\SweetPotatoClient-Manager /MIR /XD <source>\Config
-```
-
-- 排除 `Config`，避免把开发机运行期配置打进安装包。
-- 排除源目录 `dist`/`signing`（csproj Remove）。
-
-### 15.2 Inno Setup
-
-`SweetPotatoClient-Manager.iss`：
-
-```iss
-DefaultDirName={autopf}\{#MyAppName}
-OutputBaseFilename=神秘红薯管理器 v{#MyAppVersion}
-OutputDir=.
-LicenseFile=LICENSE
-SetupIconFile=icon.ico
-[Files]
-Source: "dist\SweetPotatoClient-Manager\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
-```
-
-`build-installer.ps1` 从 `VERSION` 同步 `MyAppVersion`。当前输出：
-
-```text
-神秘红薯管理器 v0.2.5-02500.exe
-```
-
-新增文件/DLL/子目录自动打包；路径为脚本相对路径，项目整体迁移不需要改绝对路径。
-
-### 15.3 一键构建
-
-`build-installer.ps1`：
-
-```text
-读取 VERSION
-→ 同步 iss MyAppVersion
-→ publish.ps1
-→ 签名应用 exe
-→ 生成 Manager 自更新目录 zip
-→ ISCC.exe 编译安装包
-→ 签名安装包
-```
-
-### 15.4 签名
-
-- 自签名 `CN=LiSFeDCo_`，RSA 3072，SHA-256，3 年。
-- `signing/create-cert.ps1` 生成 PFX/CER/随机密码。
-- `signing/sign.ps1` 用 Windows SDK signtool，DigiCert 时间戳。
-- PFX、密码、CER 不提交。
-- 其他玩家电脑默认不信任自签名证书。
+执行 build-installer.ps1 生成 Velopack 安装版和便携版。参阅 [双源发布流程](manager-update.md)。
 
 ## 16. 构建尺寸参考
 
@@ -762,7 +644,7 @@ dist：约 115.98 MB / 238 文件
 3. submodule/gitlink、Windows symlink 语义尚未实现；遇到 `160000` 会跳过。
 4. 没有 manifest 时先用 tree-only 基线；若本地缺少 tracked 文件，仍可能回退完整快照。
 5. 恢复是覆盖式，不删除 manifest 之外的本地额外文件。
-6. Manager 自更新读取 GitHub 主 Release、gh-proxy 和 Forgejo 备用 Release；当前 v0.2.5-02500 已上传目录 zip。
+6. 管理器只接受签名版本索引。升级旧版须先手动运行新安装器或解压到全新目录。
 7. 自签名证书其他机器可能显示未知发布者。
 8. 客户端仓库约 2.3 GB，首次安装/恢复耗时取决于网络。
 9. 首页支持离线、Microsoft 和第三方账号。启动前保存待提交的快捷设置，游戏设置页会重新校验高级 JVM 参数。保存失败会阻止本次启动。
