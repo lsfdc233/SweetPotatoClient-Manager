@@ -3,6 +3,7 @@ using SweetPotatoManager.Services.Git;
 using SweetPotatoManager.Services.Updates;
 using System.Text;
 
+if (args is ["--session-child"]) { SessionTests.Child(); return; }
 var folder = Directory.CreateTempSubdirectory("sp-test-");
 var root = folder.FullName;
 try
@@ -78,6 +79,8 @@ try
         return;
     }
     ConfigDraftTests.Run(Path.Combine(root, "settings"), Check);
+    await SettingsTests.Run(Path.Combine(root, "settings-tests"), Check);
+    await SessionTests.Run(Path.Combine(root, "session-tests"), Check);
     DiagnosticsTests.Run(Path.Combine(root, "diagnostics-tests"), Check);
     HomeTests.Run(Path.Combine(root,"home-tests"),Check);
     HistoryTests.Run(Path.Combine(root,"history-tests"), Check);
@@ -489,9 +492,12 @@ namespace SweetPotatoManager.Services
 {
     static class AppEnvironment
     {
+        public static string LocalAppData => throw new InvalidOperationException("Use isolated storage");
+        public static bool IsSweetPotatoClient(string path) => File.Exists(Path.Combine(path, "SweetPotatoClient.json"));
         public static string TempRoot => Path.GetTempPath();
         public static string ReadVersion(string root) => File.ReadAllText(Path.Combine(root, "version.txt"));
         public static void WriteVersion(string root, string hash) => throw new NotSupportedException();
-        public static void Log(string message) => Console.WriteLine(message);
+        public static void Log(string message) => LogSink(message);
+        internal static Action<string> LogSink = Console.WriteLine;
     }
 }

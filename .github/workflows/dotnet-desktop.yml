@@ -30,6 +30,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Run isolated Windows regressions
+        shell: pwsh
+        run: dotnet run --project Tests/Updates.Tests.csproj -c Release
+
       - name: Build unsigned portable ZIP
         shell: pwsh
         run: ./publish.ps1 -Zip
@@ -39,6 +43,14 @@ jobs:
         run: |
           $zip = Get-ChildItem dist -Filter 'SweetPotatoClient-Manager-*.zip' | Select-Object -First 1
           if (-not $zip) { throw 'Portable ZIP was not produced' }
+          $entries = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            $names = $entries.Entries.FullName -replace '\\', '/'
+            foreach ($file in 'SweetPotato Manager.exe','Assets/spcm-tsnet.exe','Assets/spcm-tsnet.LICENSE.txt','legal/terms.html','legal/privacy.html') {
+              if ($names -notcontains $file) { throw "Missing portable file $file" }
+            }
+            if ($names -match '(^|/)(Config|signing)/|\.(pfx|key)$') { throw 'Unexpected local data in portable ZIP' }
+          } finally { $entries.Dispose() }
           $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($zip.Name)" | Set-Content "$($zip.FullName).sha256" -Encoding ascii
 

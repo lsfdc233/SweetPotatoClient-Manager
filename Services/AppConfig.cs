@@ -8,6 +8,7 @@ namespace SweetPotatoManager.Services;
 
 public sealed class AppConfig
 {
+    internal AppConfig Copy() => (AppConfig)MemberwiseClone();
     public string PlayerName { get; set; } = "";
     public string ClientPath { get; set; } = "";
     public string Repository { get; set; } = AppInfo.ClientRepositoryGit;
@@ -19,10 +20,11 @@ public sealed class AppConfig
     public bool OverrideGameSize { get; set; }
     public int GameWidth { get; set; } = 1280;
     public int GameHeight { get; set; } = 720;
+    public string ExtraJvm { get; set; } = "";
     public bool GameFullscreen { get; set; }
 
     public Diagnostics.LaunchOptions LaunchOptions() =>
-        new(InitialMemoryMb, OverrideGameSize, GameWidth, GameHeight, GameFullscreen);
+        new(InitialMemoryMb, OverrideGameSize, GameWidth, GameHeight, GameFullscreen, ExtraJvm ?? "");
 
     public string ServerAddress { get; set; } = AppInfo.ServerAddress;
     public bool ServerTls { get; set; } = true;
@@ -127,26 +129,39 @@ public static class ConfigStore
         }
     }
 
+    private static void Persist(AppConfig candidate)
+    {
+        Directory.CreateDirectory(ConfigDirectory);
+        var yaml = new SerializerBuilder()
+            .WithNamingConvention(CamelCaseNamingConvention.Instance)
+            .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
+            .Build()
+            .Serialize(candidate);
+        var temp = ConfigFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, yaml, new UTF8Encoding(false));
+            File.Move(temp, ConfigFile, true);
+        }
+        finally { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
     public static void Save()
     {
         lock (Sync)
         {
             if (_config == null) return;
+            Persist(_config);
             AppInfo.ActiveClientRepository = _config.Repository;
-            Directory.CreateDirectory(ConfigDirectory);
-            var yaml = new SerializerBuilder()
-                .WithNamingConvention(CamelCaseNamingConvention.Instance)
-                .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
-                .Build()
-                .Serialize(_config);
-            var temp = ConfigFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(temp, yaml, new UTF8Encoding(false));
-                File.Move(temp, ConfigFile, true);
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
+    }
+
+    public static int ParseLaunchMemory(string text)
+    {
+        if (!int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var value) || value is < 512 or > 65536)
+            throw new ArgumentException("最大内存需为 512 至 65536 之间的整数。");
+        return value;
     }
 
     public static void SetLaunchMemory(double value)
@@ -156,10 +171,7 @@ public static class ConfigStore
         lock (Sync)
         {
             if (Current.LaunchOptions().Validate((int)value) is { } error) throw new ArgumentException(error);
-            int previous = Current.MemoryMb;
-            if (previous == (int)value) return;
-            try { Update(c => c.MemoryMb = (int)value); }
-            catch { Current.MemoryMb = previous; throw; }
+            if (Current.MemoryMb != (int)value) Update(c => c.MemoryMb = (int)value);
         }
     }
 
@@ -168,15 +180,16 @@ public static class ConfigStore
         lock (Sync)
         {
             if (options.Validate(Current.MemoryMb) is { } error) throw new ArgumentException(error);
-            var old = Current.LaunchOptions();
-            if (options == old) return;
-            void Apply(Diagnostics.LaunchOptions value)
+            if (options == Current.LaunchOptions()) return;
+            Update(c =>
             {
-                (Current.InitialMemoryMb, Current.OverrideGameSize, Current.GameWidth, Current.GameHeight, Current.GameFullscreen) =
-                    (value.InitialMemoryMb, value.OverrideSize, value.Width, value.Height, value.Fullscreen);
-            }
-            try { Apply(options); Save(); }
-            catch { Apply(old); throw; }
+                c.InitialMemoryMb = options.InitialMemoryMb;
+                c.OverrideGameSize = options.OverrideSize;
+                c.GameWidth = options.Width;
+                c.GameHeight = options.Height;
+                c.GameFullscreen = options.Fullscreen;
+                c.ExtraJvm = options.ExtraJvm;
+            });
         }
     }
 
@@ -189,9 +202,12 @@ public static class ConfigStore
     {
         lock (Sync)
         {
-            update(Current);
-            AppInfo.ActiveClientRepository = Current.Repository;
-            Save();
+            // AppConfig contains only strings and value types. Publish the snapshot after disk commit.
+            var next = Current.Copy();
+            update(next);
+            Persist(next);
+            _config = next;
+            AppInfo.ActiveClientRepository = next.Repository;
         }
     }
 

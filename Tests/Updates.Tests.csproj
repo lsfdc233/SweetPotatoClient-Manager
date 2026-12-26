@@ -2,11 +2,15 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Services/Updates/*.cs;../Services/Git/*.cs;../Services/Home*.cs;../Services/Models.cs;../Services/RepositoryService.cs;../Services/Diagnostics*.cs;../Services/Config*.cs;../Services/GameContentOptions.cs"/>
+    <Compile Include="../Services/Updates/*.cs;../Services/Git/*.cs;../Services/Home*.cs;../Services/Models.cs;../Services/RepositoryService.cs;../Services/Diagnostics*.cs"/>
+    <Compile Include="../Services/Config*.cs;../Services/GameContentOptions.cs;../Services/Modpacks/*.cs;../Services/AppConfig.cs;../Services/Auth*.cs;../Services/PlayerAccountService.cs;../Services/GameProxy.cs;../Services/GameSession.cs;../Services/MinecraftLauncher.cs" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2"/>
+    <PackageReference Include="System.Drawing.Common" Version="10.0.15"/>
     <PackageReference Include="SharpZipLib" Version="1.4.2"/>
   </ItemGroup>
 </Project>

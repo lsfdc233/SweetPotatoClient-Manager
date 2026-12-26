@@ -28,6 +28,11 @@ internal static class ConfigDraftTests
         check(!drafts.SaveAsync(doc, backup).GetAwaiter().GetResult().Success && drafts.Count == 2,
             "invalid common option cannot bypass validation or lose its draft");
         drafts.Set(doc, distance, "16");
+        // A regular file cannot serve as the backup directory. Retry the same draft after fixing it.
+        check(!drafts.SaveAsync(doc, other.FullPath).GetAwaiter().GetResult().Success &&
+            drafts.Count == 2 && drafts.Value(doc, distance) == "16" &&
+            File.ReadAllText(path).Contains("renderDistance:12"),
+            "backup failure preserves both drafts and leaves the target unchanged");
         File.AppendAllText(other.FullPath, "# external change\n");
         check(drafts.SaveAsync(doc, backup).GetAwaiter().GetResult().Success &&
             File.ReadAllText(path).Contains("renderDistance:16") && File.ReadAllText(path).Contains("custom:untouched"),

@@ -323,7 +323,7 @@ dist\SweetPotatoClient-Manager\
 发布前至少执行：
 
 1. `dotnet build -c Release -r win-x64` 无错误。
-2. `publish.ps1` 输出目录包含 `SweetPotatoClient-Manager.exe`、`icon.ico`、`Microsoft.WindowsAppRuntime.dll`、`ICSharpCode.SharpZipLib.dll`，且不包含 `Config`。
+2. `publish.ps1` 输出目录包含 `SweetPotato Manager.exe`、`icon.ico`、`Microsoft.WindowsAppRuntime.dll`、`ICSharpCode.SharpZipLib.dll`，且不包含 `Config`。
 3. 删除/重命名 `Config` 后启动：出现首次启动设置，可保存玩家名/客户端路径。
 4. 有客户端时启动默认进入 **首页**。
 5. 旧 `.git` 客户端：迁移后 `version.txt` 正确、`.git` 消失。

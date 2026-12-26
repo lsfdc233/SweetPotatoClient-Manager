@@ -246,7 +246,7 @@ public sealed partial class ManagerContext
         }
         catch (Exception ex) when (ex is OperationCanceledException || ct.IsCancellationRequested)
         {
-            await ReleaseAutoProxyAsync();
+            await ReleaseAutoProxyAsync(session);
             try { new LaunchRecord(startedAt, End: DateTimeOffset.Now, Cancelled: true).Write(root); }
             catch (Exception error) { AppendSessionLog("未能保存取消记录：" + error.Message); }
             AppendSessionLog("启动已取消");
@@ -264,7 +264,7 @@ public sealed partial class ManagerContext
         }
         catch (Exception ex)
         {
-            await ReleaseAutoProxyAsync();
+            await ReleaseAutoProxyAsync(session);
             AppendSessionLog("启动失败：" + ex.Message);
             OnUi(() =>
             {
@@ -379,7 +379,7 @@ public sealed partial class ManagerContext
             catch (Exception ex) { AppendSessionLog("未能生成失败分析：" + ex.Message); }
         }
         // 完成资源回收后再允许下次启动，防止旧会话释放新连接。
-        await ReleaseAutoProxyAsync();
+        await ReleaseAutoProxyAsync(session);
         AppendSessionLog(message + $" 运行 {(end - launch.Start).TotalSeconds:F1}s");
         OnUi(() =>
         {

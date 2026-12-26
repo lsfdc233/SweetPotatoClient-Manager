@@ -69,8 +69,8 @@
             <Border Style="{StaticResource SettingsCard}">
                 <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <NumberBox x:Name="MemoryInput" Header="最大内存 (MB)" Minimum="512" Maximum="65536"
-                               SmallChange="512" SpinButtonPlacementMode="Compact" ValueChanged="MemoryChanged"/>
+                    <TextBox x:Name="MemoryInput" Header="最大内存 (MB)" PlaceholderText="512 至 65536"
+                             LostFocus="MemoryLostFocus" KeyDown="MemoryKeyDown"/>
                     <NumberBox x:Name="InitialMemory" Grid.Column="1" Header="初始内存 (MB，0 为自动)" Minimum="0"
                                SmallChange="512" SpinButtonPlacementMode="Compact" ValueChanged="AdvancedChanged"/>
                 </Grid>
@@ -89,6 +89,11 @@
                         <Button Content="选择 Java" Click="PickJavaClicked"/>
                         <Button Content="恢复自动" Click="AutoJavaClicked"/>
                     </StackPanel>
+                    <TextBox x:Name="ExtraJvmBox" Header="附加 JVM 选项（每行一项，请勿填写凭据）"
+                             PlaceholderText="-Dfile.encoding=UTF-8" AcceptsReturn="True" MinHeight="76"
+                             IsSpellCheckEnabled="False" LostFocus="JvmLostFocus"/>
+                    <HyperlinkButton Content="在 Windows 图形设置中为所选 Java 指定显卡偏好"
+                                     NavigateUri="ms-settings:display-advancedgraphics"/>
                 </StackPanel>
             </Expander>
             <TextBlock Text="游戏窗口" Style="{StaticResource GroupTitle}" Margin="0,8,0,4"/>
